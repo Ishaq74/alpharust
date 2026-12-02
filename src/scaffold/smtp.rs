@@ -239,7 +239,7 @@ impl SmtpConfig {
         let secure = self.secure.unwrap_or(def_secure);
         let from_email = self.from_email.clone().unwrap_or_else(|| {
             if self.preset == SmtpPreset::Mailpit {
-                "dev@localhost".into()
+                "dev@example.test".into()
             } else {
                 String::new()
             }
@@ -382,7 +382,10 @@ fn email_ok(s: &str) -> bool {
     let Some((u, d)) = s.split_once('@') else {
         return false;
     };
-    !u.is_empty() && d.contains('.') && !d.starts_with('.') && !d.ends_with('.')
+    !u.is_empty()
+        && !d.starts_with('.')
+        && !d.ends_with('.')
+        && (d.contains('.') || d.eq_ignore_ascii_case("localhost"))
 }
 
 fn empty_or(s: &str) -> &str {
@@ -416,7 +419,7 @@ mod tests {
         assert_eq!(r.port, 1025);
         assert!(!r.secure);
         assert!(r.encryption().is_empty());
-        assert_eq!(r.from_email, "dev@localhost");
+        assert_eq!(r.from_email, "dev@example.test");
     }
 
     #[test]

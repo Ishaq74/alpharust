@@ -14,7 +14,7 @@ export interface SmtpTransport {
   pass: string;
 }
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL = /^[^\s@]+@(?:localhost|[^\s@]+\.[^\s@]+)$/;
 
 export function getSmtpFrom(): SmtpFrom {
   const email = (process.env.SMTP_FROM_EMAIL ?? '').trim();
