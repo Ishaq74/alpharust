@@ -1,11 +1,11 @@
 @@meta when=smtp@@
 /** Envoi SMTP via Nodemailer (https://nodemailer.com/usage/) : un transporteur unique, auth optionnelle (Mailpit). */
-import nodemailer from 'nodemailer';
+import nodemailer, { type Transporter } from 'nodemailer';
 import { getSmtpFrom, getSmtpTransport, smtpConfigured } from './env';
 
-let transporter: nodemailer.Transporter | null = null;
+let transporter: Transporter | null = null;
 
-function getTransporter(): nodemailer.Transporter {
+function getTransporter(): Transporter {
   if (transporter) return transporter;
   const cfg = getSmtpTransport();
   transporter = nodemailer.createTransport({

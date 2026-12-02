@@ -148,7 +148,7 @@ export type MailLocale = 'fr' | 'en' | 'es' | 'ar';
 
 export const MAIL = %s as const;
 
-export function mailStrings(locale: string): (typeof MAIL)['fr'] {
+export function mailStrings(locale: string): (typeof MAIL)[MailLocale] {
   return MAIL[(locale in MAIL ? locale : 'fr') as MailLocale];
 }
 
