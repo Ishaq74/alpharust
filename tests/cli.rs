@@ -506,3 +506,49 @@ fn langs_is_the_single_language_option_and_i18n_a_deprecated_alias() {
     assert!(err.contains("--i18n est déprécié"), "{err}");
     assert_eq!(out, out2, "--i18n et --langs donnent le même plan");
 }
+
+#[test]
+fn smtp_presets_are_accepted_and_custom_requires_a_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("courrier");
+    let target = target.to_str().unwrap();
+    let (_, err, code) = text(&run(&[
+        "generate",
+        "laravel",
+        "courrier",
+        "-p",
+        target,
+        "--ui",
+        "css",
+        "--smtp",
+        "mailpit",
+        "--no-install",
+        "--dry-run",
+    ]));
+    assert_eq!(code, 0, "{err}");
+    let (_, err, code) = text(&run(&[
+        "generate",
+        "astro",
+        "courrier",
+        "-p",
+        target,
+        "--smtp",
+        "custom",
+        "--no-install",
+        "--dry-run",
+    ]));
+    assert_ne!(code, 0);
+    assert!(err.contains("smtp-host") || err.contains("--smtp-host"), "{err}");
+    let (_, err, code) = text(&run(&[
+        "generate",
+        "rust",
+        "outil",
+        "-p",
+        target,
+        "--smtp",
+        "mailpit",
+        "--dry-run",
+    ]));
+    assert_ne!(code, 0);
+    assert!(err.contains("smtp"), "{err}");
+}
