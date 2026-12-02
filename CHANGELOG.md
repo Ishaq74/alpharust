@@ -3,6 +3,37 @@
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 Les notes de chaque release GitHub reprennent la section de sa version (cargo-dist).
 
+## [0.4.0] - 2026-12-02
+
+Courrier, bases, design et export : on peut tout choisir sans être bloqué (les trois frameworks actuels).
+
+### Courrier SMTP universel
+- Un seul jeu de réglages (hôte, port, TLS, identifiant, expéditeur) pour Astro, Laravel et Wagtail, calqué sur le SMTP d'atomic.
+- Préréglages officiels : Mailpit (développement), Gmail, Brevo, Mailgun, Amazon SES, Resend SMTP, OVH, ou hôte personnalisé. `--smtp none` désactive l'envoi.
+- Mailpit est choisi automatiquement dès qu'il y a des comptes ou un formulaire de contact.
+- Le mot de passe n'est jamais passé en ligne de commande : uniquement dans `.env`.
+- Mécanismes officiels : Nodemailer + hooks Better Auth (Astro), `MAIL_*` + Fortify (Laravel), `EMAIL_*` + `default_token_generator` (Django/Wagtail).
+- Modèles d'e-mail communs (vérification, reset, notification de contact) en fr/en/es/ar, RTL pour l'arabe.
+
+### Bases de données
+- Astro / Drizzle : SQLite, PostgreSQL, **MySQL** (`mysql2`) et **libSQL/Turso** (`@libsql/client`).
+- Laravel : SQLite, MySQL, **MariaDB**, PostgreSQL (`pgsql`) et **SQL Server** (`sqlsrv`, `pdo_sqlsrv`).
+- Wagtail / Django : `--db sqlite|postgres|mysql` (pilotes `psycopg[binary]` et `mysqlclient`). Oracle n'est pas proposé (client trop lourd).
+- Mêmes choix dans la CLI, l'assistant et la GUI ; `.env` et pré-vérification des extensions officielles.
+
+### Design
+- `--ui none` génère le **site vitrine sans kit** (vous apportez vos styles). `--auth`, `--langs`, `--icons` et `--theme-*` restent autorisés.
+- Kits existants inchangés : Starwind et CSS pur, plus jetons de thème (themecustomizer) partout.
+
+### Export ZIP (GUI)
+- Après une génération réussie : bouton « Télécharger le ZIP », `GET /api/jobs/{id}/zip`.
+- L'archive exclut `node_modules`, `vendor`, `.venv`, les fichiers de bases et les secrets `.env` (`.env.example` est conservé).
+
+### CI et preuves
+- Au moins un run **PostgreSQL** et un run **MySQL** par framework (services Docker dans `generated-projects`).
+- Job **Mailpit e2e** : inscription → e-mail de vérification → le lien ouvre le compte, sur Astro, Laravel et Wagtail.
+- La parité nocturne démarre Mailpit et suit le même parcours de compte.
+
 ## [0.3.0] - 2026-11-25
 
 Version « qualité prouvée et publiée » : corrige les 19 constats de l'audit de novembre 2026 (C1–C3, I1–I8, M1–M9).

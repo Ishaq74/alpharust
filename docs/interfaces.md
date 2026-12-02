@@ -22,6 +22,11 @@ Une génération demande le nom du projet puis s'exécute **en arrière-plan** :
 
 ## GUI (`alpharust gui [--port 3000]`)
 
+Après une génération réussie, le bouton **Télécharger le ZIP** appelle `GET /api/jobs/{id}/zip` : archive du projet
+sans `node_modules`, `vendor`, `.venv`, fichiers de bases (`.db`, `.sqlite*`) ni secrets (`.env`, `.env.local`).
+Les options de la fiche (base, design `--ui none|css|starwind`, SMTP) sont les mêmes que la CLI et l'assistant.
+
+
 Application web d'une page, servie par le binaire (HTML/CSS/JS embarqués, **aucune ressource externe**) sur
 `127.0.0.1` uniquement. Thème sombre/clair (préférence système, mémorisé), responsive (menu mobile), navigation clavier,
 lien d'évitement, régions ARIA, `prefers-reduced-motion`.

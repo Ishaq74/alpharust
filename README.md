@@ -221,7 +221,7 @@ Versions des outils officiels **épinglées** dans [`src/scaffold/pins.rs`](src/
 Tailwind téléchargée pour Wagtail + Starwind est vérifiée par la somme SHA-256 publiée avec sa release.
 
 Garde-fous : outils et versions vérifiés **avant** toute écriture ; options incompatibles refusées (`--auth` Astro sans
-`--db`, `--dark` sans Breeze, Breeze avec `--ui`, `--auth`/`--icons` Laravel/Wagtail sans `--ui`…) ; `--force` ne
+`--db`, `--dark` sans Breeze, Breeze avec `--ui`, `--auth`/`--icons` Laravel/Wagtail sans `--ui none|css|starwind`…) ; `--force` ne
 supprime qu'un dossier portant `.alpharust-project.json` ; délai par étape `ALPHARUST_STEP_TIMEOUT` (20 min par défaut).
 Détails : [`docs/generators.md`](docs/generators.md) et, pour les briques Astro (base, Better Auth, i18n, Docker, CI),
 [`docs/platform.md`](docs/platform.md).
@@ -475,12 +475,22 @@ Références : [`docs/configuration.md`](docs/configuration.md), [`docs/profiles
 règles/profils/checkers) ; `↑↓`/`jk` naviguer, `Entrée` lancer, `p` profil, `x` annuler, `PgUp/PgDn` défiler, `q` quitter.
 
 **GUI** (`alpharust gui`, `http://127.0.0.1:3000`) — application d'une page sans ressource externe : tableau de bord,
+génération (bases, design, SMTP, langues), téléchargement ZIP du projet (sans `node_modules`, `vendor`, `.venv`, bases ni secrets `.env`),
 **assistant de génération** (toutes les options, préréglages, thème WCAG en direct, aperçu des commandes exactes),
 progression **en direct** (SSE), projets et tâches, historique, lint filtrable (export JSON/SARIF), recherche de règles.
 Écoute uniquement sur `127.0.0.1` ; `POST` refusés si `Origin`/`Host` ne sont pas locaux ; CSP stricte, aucun `innerHTML`.
 API et sécurité : [`docs/interfaces.md`](docs/interfaces.md).
 
 ![Générer un projet dans la GUI](docs/screenshots/gui-generate.png)
+
+v0.4 : mêmes options partout (bases officielles, `--ui none`, SMTP) et téléchargement ZIP après génération.
+
+![Options Laravel : bases, site vitrine, SMTP](docs/screenshots/gui-options-laravel.png)
+![Courrier SMTP (préréglages universels)](docs/screenshots/gui-options-smtp.png)
+![Télécharger le ZIP du projet généré](docs/screenshots/gui-zip-download.png)
+![E-mail de vérification (français)](docs/screenshots/email-verify-fr.png)
+![E-mail de vérification (arabe, RTL)](docs/screenshots/email-verify-ar.png)
+
 ![Progression en direct](docs/screenshots/gui-job-live.png)
 ![TUI : génération](docs/screenshots/tui-generate.png)
 
@@ -594,7 +604,7 @@ un tag `v*` publie les binaires et installateurs. Détails : [`docs/tests.md`](d
 | Symptôme | Solution |
 |----------|----------|
 | « outil manquant » avant toute génération | `alpharust doctor -f <framework>` : version trouvée, minimum, conseil d'installation |
-| `--auth` refusé pour Astro | ajoutez une base : `--db sqlite` (ou `postgres`) |
+| `--auth` refusé pour Astro | ajoutez une base : `--db sqlite` (ou `postgres`, `mysql`, `libsql`) |
 | `--auth`/`--icons` refusés pour Laravel/Wagtail | ces options concernent le site vitrine : ajoutez `--ui css` ou `--ui starwind` |
 | `--ui` refusé avec Breeze | Breeze impose ses vues : utilisez `--starter none` avec `--ui` (et `--auth` pour Fortify) |
 | « option propre à un autre framework » | l'option n'existe pas pour ce framework (tableau des options ci-dessus) |
@@ -619,7 +629,7 @@ un tag `v*` publie les binaires et installateurs. Détails : [`docs/tests.md`](d
 | [`docs/configuration.md`](docs/configuration.md), [`docs/profiles.md`](docs/profiles.md), [`docs/checks.md`](docs/checks.md) | lint |
 | [`docs/rule-format.md`](docs/rule-format.md), [`docs/writing-rules.md`](docs/writing-rules.md), [`docs/composition.md`](docs/composition.md) | écrire des règles |
 | [`docs/tests.md`](docs/tests.md), [`docs/arborescence.md`](docs/arborescence.md) | tests, arborescence |
-| [`adr/`](adr/README.md) | décisions 0001 → 0018 (dernières : [0017](adr/0017-site-langs-rtl.md) langues et RTL, [0018](adr/0018-audit-quality-release-0-3.md) v0.3.0 : audit, parité en CI, sécurité, releases) |
+| [`adr/`](adr/README.md) | décisions 0001 → 0019 (dernière : [0019](adr/0019-universal-smtp-db-design-export.md) v0.4.0 : SMTP universel, bases, design sans blocage, export ZIP, CI) |
 | [`CHANGELOG.md`](CHANGELOG.md) | journal des versions (notes des releases GitHub) |
 
 ## Licence
