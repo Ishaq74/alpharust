@@ -290,19 +290,13 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
                 Cmd::new(&py, &["manage.py", "ds_bundle"], Cwd::Project),
             ));
         }
-        if o.starwind {
-            steps.push(Step::internal(
-                "tailwind",
-                Phase::Install,
-                "Compiler le kit Starwind (CLI autonome Tailwind : tailwind/input.css → static/css/tailwind.css)",
-                Internal::TailwindStandalone,
-            ));
-        }
     }
     if o.ui {
         if let Some(set) = o.icons.as_ref().filter(|s| s.as_str() != "mdi") {
             steps.push(super::site_icons_step(set));
         }
+        // Avant la compilation Tailwind : input.css importe themes/theme.css, et la CLI
+        // autonome fige la feuille (contrairement à Vite côté Laravel, qui lit le thème au build).
         if let Some(t) = &o.theme {
             steps.push(Step::internal(
                 "theme",
@@ -311,6 +305,16 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
                 Internal::DesignTheme(t.clone(), DesignTarget::Wagtail),
             ));
         }
+    }
+    if o.ui && o.kit && o.starwind {
+        steps.push(Step::internal(
+            "tailwind",
+            Phase::Install,
+            "Compiler le kit Starwind (CLI autonome Tailwind : tailwind/input.css → static/css/tailwind.css)",
+            Internal::TailwindStandalone,
+        ));
+    }
+    if o.ui {
         steps.push(Step::internal(
             "compilemessages",
             Phase::Configure,
@@ -501,6 +505,7 @@ mod tests {
         let o = WagtailOptions {
             ui: true,
             starwind: true,
+            theme: Some(crate::scaffold::theme::ThemeColors::default()),
             ..Default::default()
         };
         let mut r = Request::new(Framework::Wagtail, "x");
@@ -517,7 +522,12 @@ mod tests {
             .iter()
             .position(|s| s.id == "tailwind")
             .expect("étape CLI Tailwind");
+        let theme = s.iter().position(|s| s.id == "theme").expect("étape thème");
         assert!(tw > s.iter().position(|s| s.id == "design-kit").unwrap());
+        assert!(
+            tw > theme,
+            "la palette doit être écrite avant la compilation Tailwind"
+        );
         let css = WagtailOptions {
             ui: true,
             ..Default::default()
