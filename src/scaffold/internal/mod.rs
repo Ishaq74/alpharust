@@ -1029,7 +1029,7 @@ fn patch_laravel_must_verify_email(target: &Path) -> Result<String> {
     Ok(" ; modèle User : MustVerifyEmail".into())
 }
 
-/// Branche `EMAIL_*` et charge le `.env` dans `settings/base.py` (https://docs.djangoproject.com/en/stable/topics/email/).
+/// Branche `MAILERS` (Django 6.1) et charge le `.env` dans `settings/base.py` (https://docs.djangoproject.com/en/stable/topics/email/).
 fn patch_django_email_settings(target: &Path, req: &Request) -> Result<()> {
     let pkg = Vars::new(&req.name)?.pkg;
     let path = target.join(format!("{pkg}/settings/base.py"));
@@ -1037,7 +1037,7 @@ fn patch_django_email_settings(target: &Path, req: &Request) -> Result<()> {
         return Ok(());
     }
     let mut text = fs::read_to_string(&path)?;
-    if text.contains("EMAIL_HOST = os.environ.get") {
+    if text.contains("AlphaRust-MAILERS") {
         return Ok(());
     }
     if !text.contains("import os") {
@@ -1078,17 +1078,24 @@ _load_dotenv(BASE_DIR / ".env")
 "##;
 
 const DJANGO_EMAIL_VARS: &str = r##"
-EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
-EMAIL_HOST = os.environ.get("EMAIL_HOST", "localhost")
-EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "25"))
-EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
-EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "False") == "True"
-EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL", "False") == "True"
+# AlphaRust-MAILERS — https://docs.djangoproject.com/en/stable/topics/email/#configuring-email
+MAILERS = {
+    "default": {
+        "BACKEND": os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"),
+        "OPTIONS": {
+            "host": os.environ.get("EMAIL_HOST", "localhost"),
+            "port": int(os.environ.get("EMAIL_PORT", "25")),
+            "username": os.environ.get("EMAIL_HOST_USER", ""),
+            "password": os.environ.get("EMAIL_HOST_PASSWORD", ""),
+            "use_tls": os.environ.get("EMAIL_USE_TLS", "False") == "True",
+            "use_ssl": os.environ.get("EMAIL_USE_SSL", "False") == "True",
+        },
+    },
+}
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "webmaster@localhost")
 SERVER_EMAIL = os.environ.get("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
 if "test" in sys.argv:
-    EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    MAILERS = {"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}
 "##;
 
 pub fn patch_wagtail_env(
@@ -1630,6 +1637,27 @@ mod tests {
         patch_laravel_routes(d.path()).unwrap();
         let w = fs::read_to_string(d.path().join("routes/web.php")).unwrap();
         assert_eq!(w.matches("pages.php").count(), 1);
+    }
+
+    #[test]
+    fn django_email_settings_use_mailers() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("vitrine/settings");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("base.py"),
+            "import os\nMAILERS = {\"default\": {\"BACKEND\": \"django.core.mail.backends.console.EmailBackend\"}}\n",
+        )
+        .unwrap();
+        let req = crate::scaffold::Request::new(crate::scaffold::Framework::Wagtail, "vitrine");
+        patch_django_email_settings(d.path(), &req).unwrap();
+        let t = fs::read_to_string(dir.join("base.py")).unwrap();
+        assert!(t.contains("AlphaRust-MAILERS"), "{t}");
+        assert!(t.contains("\"host\": os.environ.get(\"EMAIL_HOST\""));
+        assert!(!t.contains("EMAIL_HOST = os.environ.get"));
+        let len = t.len();
+        patch_django_email_settings(d.path(), &req).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("base.py")).unwrap().len(), len);
     }
 
     #[test]
