@@ -134,7 +134,7 @@ def write_all():
     root = _repo_root()
     layers = os.path.join(root, 'templates', 'layers')
     _write_astro(os.path.join(layers, 'platform', 'src', 'lib', 'smtp'))
-    _write_laravel(os.path.join(layers, 'site-laravel', 'app', 'Support'))
+    _write_laravel_file(os.path.join(layers, 'site-laravel', 'app', 'Support'))
     _write_django(os.path.join(layers, 'site-wagtail', 'layout'))
 
 
@@ -298,8 +298,7 @@ def _php_json():
     return json.dumps(MAIL, ensure_ascii=False, indent=4)
 
 
-def _write_laravel(out):
-    os.makedirs(out, exist_ok=True)
+def laravel_mail_tpl():
     body = r'''@@meta when=smtp@@
 <?php
 
@@ -454,13 +453,16 @@ JSON, true, 512, JSON_THROW_ON_ERROR);
     }
 }
 '''
-    body = body.replace('__MAIL_JSON__', _php_json())
-    with open(os.path.join(out, 'SiteMail.php.tpl'), 'w', encoding='utf-8') as f:
-        f.write(body)
+    return body.replace('__MAIL_JSON__', _php_json())
 
 
-def _write_django(out):
+def _write_laravel_file(out):
     os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, 'SiteMail.php.tpl'), 'w', encoding='utf-8') as f:
+        f.write(laravel_mail_tpl())
+
+
+def django_mail_tpl():
     import json
     body = '''@@meta when=smtp@@
 """Modèles d'e-mail du site (mêmes textes et mise en page que Nodemailer / Laravel)."""
@@ -558,6 +560,10 @@ def contact_notice(locale: str, site: str, fields: dict) -> dict:
                              body="\\n\\n".join(parts), footnote=t["contact_footer"])
     return {"subject": f'{t["contact_subject"]} — {site}', **rendered}
 '''
-    body = body.replace('__MAIL_JSON__', json.dumps(MAIL, ensure_ascii=False, indent=2))
+    return body.replace('__MAIL_JSON__', json.dumps(MAIL, ensure_ascii=False, indent=2))
+
+
+def _write_django(out):
+    os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, 'site_mail.py.tpl'), 'w', encoding='utf-8') as f:
-        f.write(body)
+        f.write(django_mail_tpl())

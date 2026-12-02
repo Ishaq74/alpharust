@@ -3,6 +3,7 @@ import os
 from . import data as D, templates as TPL
 from .ir import Blade
 from .icons import icons_json
+from . import email
 
 GEN = '{{-- Généré par tools/dsgen/vitrine (spec.py) : même site qu’Astro et Wagtail. --}}\n'
 PHPGEN = '// Généré par tools/dsgen/vitrine (spec.py) : même contenu qu’Astro et Wagtail.\n'
@@ -1621,5 +1622,6 @@ def files(cat, css):
     for n, body in MODELS.items(): out[f'app/Models/{n}.php.tpl'] = body
     for n, body in MIGRATIONS.items(): out[f'database/migrations/{n}.tpl'] = body
     # La couche n'est appliquée qu'avec --ui (voir src/scaffold/laravel.rs) : pas de condition par fichier.
+    out['app/Support/SiteMail.php.tpl'] = email.laravel_mail_tpl()
     del gen
     return out

@@ -3,6 +3,7 @@ import json
 from . import data as D, templates as TPL, i18n as I18N
 from .ir import Django
 from .icons import icons_json
+from . import email
 
 GEN = '{# Généré par tools/dsgen/vitrine (spec.py) : même site qu’Astro et Laravel. #}\n'
 PYGEN = '# Généré par tools/dsgen/vitrine (spec.py) : même site qu’Astro et Laravel.\n'
@@ -1860,4 +1861,5 @@ def files(cat, css):
     for loc in D.LOCALES:
         if loc != D.DEFAULT:
             out[f'layout/locale/{loc}/LC_MESSAGES/django.po.tpl'] = po_file(loc)
+    out['layout/site_mail.py.tpl'] = email.django_mail_tpl()
     return out
