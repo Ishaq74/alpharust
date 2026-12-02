@@ -87,16 +87,18 @@ pub fn build_ctx(req: &Request, plan: &Plan) -> Ctx {
             }
             let db_name = vars.slug.replace('-', "_");
             let default_url = match o.database {
-                // identifiants de développement local uniquement (serveur PostgreSQL de la machine)
+                // identifiants de développement local uniquement
                 Db::Postgres => {
                     let creds = format!("{DEV_PG_USER}:{DEV_PG_USER}");
                     format!("postgresql://{creds}@localhost:5432/{db_name}")
                 }
+                Db::Mysql => format!("mysql://root@localhost:3306/{db_name}"),
+                Db::Libsql => format!("file:./data/{db_name}.db"),
                 _ => format!("./data/{db_name}.db"),
             };
             let local = o.db_url.clone().unwrap_or(default_url);
             let test = match o.database {
-                Db::Postgres => match local.rsplit_once('/') {
+                Db::Postgres | Db::Mysql => match local.rsplit_once('/') {
                     Some((head, base)) => {
                         format!("{head}/{}_test", base.split('?').next().unwrap_or(base))
                     }
@@ -109,14 +111,7 @@ pub fn build_ctx(req: &Request, plan: &Plan) -> Ctx {
                 .var("db_name", db_name)
                 .var("secret", random_secret())
                 .var("dialect", o.database.dialect())
-                .var(
-                    "drizzle_dialect",
-                    if o.database == Db::Postgres {
-                        "postgresql"
-                    } else {
-                        "sqlite"
-                    },
-                )
+                .var("drizzle_dialect", o.database.drizzle_dialect())
                 .var(
                     "locales_ts",
                     o.locales()
@@ -392,6 +387,7 @@ fn run_internal(
         Internal::PackageScripts(scripts) => patch_package_scripts(target, scripts).map(Some),
         Internal::NpmAllowScripts(pkgs) => patch_allow_scripts(target, pkgs).map(Some),
         Internal::LaravelEnv(db) => patch_laravel_env(target, *db, &req.name).map(Some),
+        Internal::WagtailEnv(db) => patch_wagtail_env(target, *db, &req.name).map(Some),
         Internal::SmtpEnv => patch_smtp_env(target, req).map(Some),
         Internal::LaravelRoutes => patch_laravel_routes(target).map(Some),
         Internal::WriteManifest => write_manifest(req, target).map(|_| None),
@@ -992,7 +988,7 @@ fn patch_django_email_settings(target: &Path, req: &Request) -> Result<()> {
         return Ok(());
     }
     let mut text = fs::read_to_string(&path)?;
-    if text.contains("def _load_dotenv(") {
+    if text.contains("EMAIL_HOST = os.environ.get") {
         return Ok(());
     }
     if !text.contains("import os") {
@@ -1004,13 +1000,16 @@ fn patch_django_email_settings(target: &Path, req: &Request) -> Result<()> {
             text = format!("import sys\n{text}");
         }
     }
-    text.push_str(DJANGO_EMAIL_SETTINGS);
+    if !text.contains("def _load_dotenv(") {
+        text.push_str(DJANGO_EMAIL_SETTINGS);
+    }
+    text.push_str(DJANGO_EMAIL_VARS);
     fs::write(&path, text)?;
     Ok(())
 }
 
 const DJANGO_EMAIL_SETTINGS: &str = r##"
-# Courrier : valeurs lues dans `.env` (https://docs.djangoproject.com/en/stable/topics/email/).
+# Lecture du fichier `.env` (base de données, courrier).
 def _load_dotenv(path):
     try:
         raw_env = path.read_text(encoding="utf-8")
@@ -1027,6 +1026,9 @@ def _load_dotenv(path):
 
 _load_dotenv(BASE_DIR / ".env")
 
+"##;
+
+const DJANGO_EMAIL_VARS: &str = r##"
 EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "localhost")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "25"))
@@ -1040,11 +1042,141 @@ if "test" in sys.argv:
     EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 "##;
 
+pub fn patch_wagtail_env(
+    target: &Path,
+    db: super::wagtail::WagtailDb,
+    name: &str,
+) -> Result<String> {
+    let pkg = Vars::new(name)?.pkg;
+    let settings = [
+        ("DJANGO_DB_ENGINE", db.engine().to_string()),
+        (
+            "DJANGO_DB_NAME",
+            if db == super::wagtail::WagtailDb::Sqlite {
+                "db.sqlite3".into()
+            } else {
+                pkg.clone()
+            },
+        ),
+        (
+            "DJANGO_DB_USER",
+            if db == super::wagtail::WagtailDb::Postgres {
+                "postgres".into()
+            } else if db == super::wagtail::WagtailDb::Mysql {
+                "root".into()
+            } else {
+                String::new()
+            },
+        ),
+        ("DJANGO_DB_PASSWORD", String::new()),
+        (
+            "DJANGO_DB_HOST",
+            if db == super::wagtail::WagtailDb::Sqlite {
+                String::new()
+            } else {
+                "127.0.0.1".into()
+            },
+        ),
+        (
+            "DJANGO_DB_PORT",
+            match db {
+                super::wagtail::WagtailDb::Postgres => "5432".into(),
+                super::wagtail::WagtailDb::Mysql => "3306".into(),
+                super::wagtail::WagtailDb::Sqlite => String::new(),
+            },
+        ),
+    ];
+    let block: String = settings.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+    for file in [".env", ".env.example"] {
+        let path = target.join(file);
+        let existing = if path.is_file() {
+            fs::read_to_string(&path)?
+        } else {
+            String::new()
+        };
+        fs::write(&path, upsert_env_block(&existing, &block))?;
+    }
+    patch_django_database_settings(target, &pkg)?;
+    Ok(format!(
+        "base {} configurée (ENGINE={})",
+        db.id(),
+        db.engine()
+    ))
+}
+
+/// Remplace le `DATABASES` SQLite de `wagtail start` par une lecture des variables `DJANGO_DB_*`.
+fn patch_django_database_settings(target: &Path, pkg: &str) -> Result<()> {
+    let path = target.join(format!("{pkg}/settings/base.py"));
+    if !path.is_file() {
+        return Ok(());
+    }
+    let mut text = fs::read_to_string(&path)?;
+    if text.contains("DJANGO_DB_ENGINE") {
+        return Ok(());
+    }
+    if !text.contains("import os") {
+        text = format!("import os\n{text}");
+    }
+    if !text.contains("def _load_dotenv(") {
+        text.push_str(DJANGO_EMAIL_SETTINGS);
+    }
+    // Remplacer le bloc DATABASES officiel par une configuration pilotée par l'environnement.
+    const MARK: &str = "DATABASES = {";
+    if let Some(start) = text.find(MARK) {
+        let rest = &text[start..];
+        let mut depth = 0i32;
+        let mut end = None;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        // include trailing newline if present
+                        let mut e = start + i + 1;
+                        if rest.as_bytes().get(i + 1) == Some(&b'\n') {
+                            e += 1;
+                        }
+                        end = Some(e);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(end) = end {
+            text.replace_range(start..end, DJANGO_DATABASES);
+        }
+    } else {
+        text.push('\n');
+        text.push_str(DJANGO_DATABASES);
+    }
+    fs::write(&path, text)?;
+    Ok(())
+}
+
+const DJANGO_DATABASES: &str = r##"DATABASES = {
+    "default": {
+        "ENGINE": os.environ.get("DJANGO_DB_ENGINE", "django.db.backends.sqlite3"),
+        "NAME": (
+            str(BASE_DIR / os.environ.get("DJANGO_DB_NAME", "db.sqlite3"))
+            if os.environ.get("DJANGO_DB_ENGINE", "django.db.backends.sqlite3").endswith("sqlite3")
+            else os.environ.get("DJANGO_DB_NAME", "")
+        ),
+        "USER": os.environ.get("DJANGO_DB_USER", ""),
+        "PASSWORD": os.environ.get("DJANGO_DB_PASSWORD", ""),
+        "HOST": os.environ.get("DJANGO_DB_HOST", ""),
+        "PORT": os.environ.get("DJANGO_DB_PORT", ""),
+    }
+}
+"##;
+
 pub fn patch_laravel_env(target: &Path, db: Database, name: &str) -> Result<String> {
     let pkg = Vars::new(name)?.pkg;
     let (port, user) = match db {
-        Database::Mysql => ("3306", "root"),
+        Database::Mysql | Database::Mariadb => ("3306", "root"),
         Database::Pgsql => ("5432", "postgres"),
+        Database::Sqlsrv => ("1433", "sa"),
         Database::Sqlite => return Ok("sqlite : aucune modification".into()),
     };
     let settings = [

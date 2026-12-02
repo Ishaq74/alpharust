@@ -536,7 +536,7 @@ impl AstroOptions {
         }
         if self.auth && self.database == Db::None {
             bail!(
-                "l'authentification (Better Auth) exige une base de données (--db postgres|sqlite)"
+                "l'authentification (Better Auth) exige une base de données (--db sqlite|postgres|mysql|libsql)"
             );
         }
         if !self.auth_plugins.is_empty() && !self.auth {
@@ -580,15 +580,27 @@ impl AstroOptions {
             }
         }
         if let Some(u) = &self.db_url {
-            if self.database != Db::Postgres {
-                bail!("--db-url ne concerne que PostgreSQL");
-            }
-            let ok_scheme = u.starts_with("postgres://") || u.starts_with("postgresql://");
             let bad = u.chars().any(|c| {
                 c.is_whitespace() || matches!(c, '\'' | '"' | '\\' | '$' | '`' | '#' | '\n')
             });
-            if !ok_scheme || bad {
-                bail!("URL PostgreSQL invalide (attendu : schéma postgresql://, identifiants, hôte, port et base, sans espaces ni guillemets)");
+            let ok = match self.database {
+                Db::Postgres => u.starts_with("postgres://") || u.starts_with("postgresql://"),
+                Db::Mysql => u.starts_with("mysql://") || u.starts_with("mariadb://"),
+                Db::Libsql => {
+                    u.starts_with("libsql://")
+                        || u.starts_with("https://")
+                        || u.starts_with("http://")
+                        || u.starts_with("file:")
+                }
+                Db::Sqlite | Db::None => {
+                    bail!("--db-url s'applique à PostgreSQL, MySQL ou libSQL/Turso")
+                }
+            };
+            if !ok || bad {
+                bail!(
+                    "URL de base de données invalide pour --db {} (sans espaces ni guillemets)",
+                    self.database.id()
+                );
             }
         }
         Ok(())
@@ -813,7 +825,10 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
         }
         let mut dev: Vec<&str> = vec!["vitest"];
         if o.database != Db::None {
-            dev.extend(["drizzle-kit", o.database.driver_types()]);
+            dev.push("drizzle-kit");
+            if !o.database.driver_types().is_empty() {
+                dev.push(o.database.driver_types());
+            }
         }
         steps.push(Step::run(
             "platform-dev-deps",
@@ -1001,7 +1016,7 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
                 Step::run(
                     "db-migrate",
                     Phase::Configure,
-                    "Appliquer les migrations sur PostgreSQL (drizzle-kit migrate)",
+                    "Appliquer les migrations (drizzle-kit migrate)",
                     pm.script("db:migrate"),
                 )
                 .soft(),

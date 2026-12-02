@@ -362,6 +362,19 @@ fn framework_schema() -> Value {
                     {"id": "none", "label": "Aucune"},
                     {"id": "sqlite", "label": "SQLite (better-sqlite3)"},
                     {"id": "postgres", "label": "PostgreSQL (pg)"},
+                    {"id": "mysql", "label": "MySQL (mysql2)"},
+                    {"id": "libsql", "label": "libSQL / Turso (@libsql/client)"},
+                ],
+                "smtp": [
+                    {"id": "mailpit", "label": "Mailpit (développement, port 1025)"},
+                    {"id": "gmail", "label": "Gmail"},
+                    {"id": "brevo", "label": "Brevo"},
+                    {"id": "mailgun", "label": "Mailgun"},
+                    {"id": "ses", "label": "Amazon SES"},
+                    {"id": "resend", "label": "Resend SMTP"},
+                    {"id": "ovh", "label": "OVH"},
+                    {"id": "custom", "label": "SMTP personnalisé"},
+                    {"id": "none", "label": "Aucun (pas d'envoi)"},
                 ],
                 "auth_plugins": platform::AUTH_PLUGINS.iter().map(|(n, d)| json!({"id": n, "description": d})).collect::<Vec<_>>(),
                 "locales": platform::LOCALES.iter().map(|(n, d)| json!({"id": n, "label": d})).collect::<Vec<_>>(),
@@ -381,14 +394,39 @@ fn framework_schema() -> Value {
             "description": "Application PHP : `composer create-project laravel/laravel`, kit Breeze optionnel, migrations et tests exécutés.",
             "options": {
                 "starter": Starter::ALL.iter().map(|s| json!({"id": s.id(), "label": s.label()})).collect::<Vec<_>>(),
-                "database": Database::ALL.iter().map(|d| d.id()).collect::<Vec<_>>(),
+                "database": Database::ALL.iter().map(|d| json!({"id": d.id(), "label": match d {
+                    Database::Sqlite => "SQLite",
+                    Database::Mysql => "MySQL",
+                    Database::Mariadb => "MariaDB",
+                    Database::Pgsql => "PostgreSQL (pgsql)",
+                    Database::Sqlsrv => "SQL Server (sqlsrv)",
+                }})).collect::<Vec<_>>(),
+                "ui": [
+                    {"id": "off", "label": "Aucun (squelette seul)"},
+                    {"id": "none", "label": "Site sans kit (vous apportez vos styles)"},
+                    {"id": "css", "label": "CSS pur (design kit)"},
+                    {"id": "starwind", "label": "Tailwind + Starwind"},
+                ],
                 "site_langs": site_langs(),
             }
         },
         {
             "id": "wagtail", "label": Framework::Wagtail.label(), "tool": Framework::Wagtail.official_tool(),
             "description": "CMS Django : venv Python, `pip install wagtail`, `wagtail start`, migrations, check et tests.",
-            "options": {"site_langs": site_langs()}
+            "options": {
+                "database": crate::scaffold::wagtail::WagtailDb::ALL.iter().map(|d| json!({"id": d.id(), "label": match d {
+                    crate::scaffold::wagtail::WagtailDb::Sqlite => "SQLite",
+                    crate::scaffold::wagtail::WagtailDb::Postgres => "PostgreSQL",
+                    crate::scaffold::wagtail::WagtailDb::Mysql => "MySQL",
+                }})).collect::<Vec<_>>(),
+                "ui": [
+                    {"id": "off", "label": "Aucun (squelette seul)"},
+                    {"id": "none", "label": "Site sans kit (vous apportez vos styles)"},
+                    {"id": "css", "label": "CSS pur (design kit)"},
+                    {"id": "starwind", "label": "Tailwind + Starwind"},
+                ],
+                "site_langs": site_langs(),
+            }
         },
         {
             "id": "rust", "label": Framework::Rust.label(), "tool": Framework::Rust.official_tool(),

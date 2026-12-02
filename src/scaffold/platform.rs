@@ -235,27 +235,45 @@ pub enum Db {
     Postgres,
     /// SQLite local (`better-sqlite3`) : zéro service à lancer.
     Sqlite,
+    /// MySQL / MariaDB (`mysql2`), dialecte Drizzle `mysql`.
+    Mysql,
+    /// libSQL / Turso (`@libsql/client`), dialecte SQLite côté Better Auth.
+    Libsql,
 }
 
 impl Db {
-    pub const ALL: [Db; 3] = [Db::None, Db::Postgres, Db::Sqlite];
+    pub const ALL: [Db; 5] = [Db::None, Db::Sqlite, Db::Postgres, Db::Mysql, Db::Libsql];
     pub fn id(self) -> &'static str {
         match self {
             Db::None => "none",
             Db::Postgres => "postgres",
             Db::Sqlite => "sqlite",
+            Db::Mysql => "mysql",
+            Db::Libsql => "libsql",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
             "pg" | "pgsql" | "postgresql" => Some(Db::Postgres),
+            "mariadb" => Some(Db::Mysql),
+            "turso" => Some(Db::Libsql),
             other => Self::ALL.into_iter().find(|d| d.id() == other),
         }
     }
-    /// Dialecte pour `auth generate --dialect` et drizzle-kit.
+    /// Dialecte Better Auth (`auth generate --dialect`).
     pub fn dialect(self) -> &'static str {
         match self {
             Db::Postgres => "pg",
+            Db::Mysql => "mysql",
+            _ => "sqlite",
+        }
+    }
+    /// Dialecte drizzle-kit (`postgresql` | `mysql` | `sqlite` | `turso`).
+    pub fn drizzle_dialect(self) -> &'static str {
+        match self {
+            Db::Postgres => "postgresql",
+            Db::Mysql => "mysql",
+            Db::Libsql => "turso",
             _ => "sqlite",
         }
     }
@@ -263,12 +281,16 @@ impl Db {
     pub fn driver(self) -> &'static str {
         match self {
             Db::Postgres => "pg",
+            Db::Mysql => "mysql2",
+            Db::Libsql => "@libsql/client",
             _ => "better-sqlite3",
         }
     }
     pub fn driver_types(self) -> &'static str {
         match self {
             Db::Postgres => "@types/pg",
+            Db::Mysql => "@types/mysql2",
+            Db::Libsql => "",
             _ => "@types/better-sqlite3",
         }
     }
@@ -288,9 +310,12 @@ mod tests {
         assert_eq!(UiKit::parse("Starwind"), Some(UiKit::Starwind));
         assert_eq!(Db::parse("PostgreSQL"), Some(Db::Postgres));
         assert_eq!(Db::parse("pg"), Some(Db::Postgres));
-        assert_eq!(Db::parse("mysql"), None);
+        assert_eq!(Db::parse("mysql"), Some(Db::Mysql));
+        assert_eq!(Db::parse("turso"), Some(Db::Libsql));
         assert_eq!(Db::Sqlite.dialect(), "sqlite");
         assert_eq!(Db::Postgres.driver(), "pg");
+        assert_eq!(Db::Mysql.drizzle_dialect(), "mysql");
+        assert_eq!(Db::Libsql.dialect(), "sqlite");
         assert!(is_locale("ar") && !is_locale("de"));
     }
 

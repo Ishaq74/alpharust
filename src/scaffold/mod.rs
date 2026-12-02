@@ -319,6 +319,8 @@ pub enum Internal {
     /// npm 11.16+ : dépendances autorisées à lancer leurs scripts d'installation (`allowScripts` de package.json).
     NpmAllowScripts(Vec<&'static str>),
     LaravelEnv(laravel::Database),
+    /// Wagtail : `DATABASES` et `.env` selon le moteur Django officiel.
+    WagtailEnv(wagtail::WagtailDb),
     /// Ajoute le bloc SMTP officiel dans `.env` / `.env.example`.
     SmtpEnv,
     LaravelRoutes,

@@ -17,5 +17,8 @@ export default defineConfig({
   out: './src/database/migrations',
   dbCredentials: {
     url: getDbUrl(),
+@@if libsql@@
+    authToken: process.env.TURSO_AUTH_TOKEN,
+@@end@@
   },
 });

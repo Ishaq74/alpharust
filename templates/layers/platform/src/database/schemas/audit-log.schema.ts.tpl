@@ -26,6 +26,34 @@ export const auditLog = pgTable(
   ],
 );
 @@else@@
+@@if mysql@@
+import { relations } from 'drizzle-orm';
+import { index, json, mysqlTable, text, timestamp, varchar } from 'drizzle-orm/mysql-core';
+import { user } from './auth.schema';
+
+export const auditLog = mysqlTable(
+  'audit_log',
+  {
+    id: varchar('id', { length: 36 })
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    userId: varchar('user_id', { length: 36 }).references(() => user.id, { onDelete: 'set null' }),
+    action: varchar('action', { length: 64 }).notNull(),
+    resource: varchar('resource', { length: 255 }),
+    resourceId: varchar('resource_id', { length: 36 }),
+    metadata: json('metadata'),
+    ipAddress: varchar('ip_address', { length: 45 }),
+    userAgent: text('user_agent'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('audit_log_userId_idx').on(table.userId),
+    index('audit_log_action_idx').on(table.action),
+    index('audit_log_createdAt_idx').on(table.createdAt),
+  ],
+);
+
+@@else@@
 import { relations, sql } from 'drizzle-orm';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { user } from './auth.schema';
@@ -53,6 +81,7 @@ export const auditLog = sqliteTable(
     index('audit_log_createdAt_idx').on(table.createdAt),
   ],
 );
+@@end@@
 @@end@@
 
 export const auditLogRelations = relations(auditLog, ({ one }) => ({

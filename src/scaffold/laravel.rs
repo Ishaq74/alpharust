@@ -73,27 +73,47 @@ pub enum Database {
     #[default]
     Sqlite,
     Mysql,
+    /// Pilote officiel `mariadb` (Laravel 11+), distinct de `mysql`.
+    Mariadb,
     Pgsql,
+    /// SQL Server (`sqlsrv`) : extension PHP officielle `pdo_sqlsrv`.
+    Sqlsrv,
 }
 
 impl Database {
-    pub const ALL: [Database; 3] = [Database::Sqlite, Database::Mysql, Database::Pgsql];
+    pub const ALL: [Database; 5] = [
+        Database::Sqlite,
+        Database::Mysql,
+        Database::Mariadb,
+        Database::Pgsql,
+        Database::Sqlsrv,
+    ];
     pub fn id(self) -> &'static str {
         match self {
             Database::Sqlite => "sqlite",
             Database::Mysql => "mysql",
+            Database::Mariadb => "mariadb",
             Database::Pgsql => "pgsql",
+            Database::Sqlsrv => "sqlsrv",
         }
     }
     /// `postgres` (nom commun aux frameworks, comme Astro) est accepté pour `pgsql` (nom du pilote Laravel).
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.to_lowercase();
-        let s = if s == "postgres" {
-            "pgsql".to_string()
-        } else {
-            s
+        let s = match s.as_str() {
+            "postgres" | "postgresql" => "pgsql".to_string(),
+            "sqlserver" | "mssql" => "sqlsrv".to_string(),
+            _ => s,
         };
         Self::ALL.into_iter().find(|t| t.id() == s)
+    }
+    pub fn php_pdo(self) -> &'static str {
+        match self {
+            Database::Sqlite => "pdo_sqlite",
+            Database::Mysql | Database::Mariadb => "pdo_mysql",
+            Database::Pgsql => "pdo_pgsql",
+            Database::Sqlsrv => "pdo_sqlsrv",
+        }
     }
 }
 
@@ -112,6 +132,8 @@ pub struct LaravelOptions {
     pub ui: bool,
     /// Kit Tailwind + Starwind (`--ui starwind`) au lieu du kit CSS : mêmes composants, classes des atomes d'atomic.
     pub starwind: bool,
+    /// Catalogue de composants (`--ui css|starwind`). `--ui none` : site vitrine sans kit (vous apportez vos styles).
+    pub kit: bool,
     /// Palette de marque (exige `ui`) : même `themes/theme.css` qu'Astro, donc même rendu.
     pub theme: Option<super::theme::ThemeColors>,
     /// Comptes du site (exige `ui`) : Laravel Fortify, pages connexion / inscription / compte du site.
@@ -132,6 +154,7 @@ impl Default for LaravelOptions {
             frontend: false,
             ui: false,
             starwind: false,
+            kit: true,
             theme: None,
             auth: false,
             icons: None,
@@ -149,7 +172,7 @@ impl LaravelOptions {
             anyhow::bail!("--dark n'a pas de sens avec le kit API");
         }
         if (self.auth || self.icons.is_some() || !self.langs.is_empty()) && !self.ui {
-            anyhow::bail!("--auth, --icons et --langs s'appliquent au site vitrine : ajoutez --ui css ou --ui starwind");
+            anyhow::bail!("--auth, --icons et --langs s'appliquent au site vitrine : ajoutez --ui none, --ui css ou --ui starwind");
         }
         super::site::validate(&self.langs)?;
         if let Some(set) = &self.icons {
@@ -160,7 +183,7 @@ impl LaravelOptions {
             }
         }
         if self.theme.is_some() && !self.ui {
-            anyhow::bail!("--theme-* s'applique au design kit : ajoutez --ui css ou --ui starwind");
+            anyhow::bail!("--theme-* s'applique au site vitrine : ajoutez --ui none, --ui css ou --ui starwind");
         }
         if let Some(t) = &self.theme {
             t.validate()?;
@@ -182,7 +205,12 @@ impl LaravelOptions {
         let mut v = vec![
             ("breeze", self.starter != Starter::None),
             ("sqlite", self.database == Database::Sqlite),
+            ("mysql", self.database == Database::Mysql),
+            ("mariadb", self.database == Database::Mariadb),
+            ("pgsql", self.database == Database::Pgsql),
+            ("sqlsrv", self.database == Database::Sqlsrv),
             ("ui", self.ui),
+            ("kit", self.ui && self.kit),
             ("starwind", self.ui && self.starwind),
             ("auth", self.ui && self.auth),
         ];
@@ -200,11 +228,7 @@ pub fn tools(_req: &Request, o: &LaravelOptions) -> Vec<ToolStatus> {
     let exts = tools::php_extensions();
     if !exts.is_empty() {
         let mut needed = vec!["mbstring", "openssl", "tokenizer", "ctype", "xml", "curl"];
-        needed.push(match o.database {
-            Database::Sqlite => "pdo_sqlite",
-            Database::Mysql => "pdo_mysql",
-            Database::Pgsql => "pdo_pgsql",
-        });
+        needed.push(o.database.php_pdo());
         let missing: Vec<&str> = needed
             .into_iter()
             .filter(|n| !exts.iter().any(|e| e == n))
@@ -332,13 +356,11 @@ pub fn steps(req: &Request, o: &LaravelOptions) -> Vec<Step> {
         Phase::Layer,
         "Appliquer la couche AlphaRust (pages, modèle, migration, tests, docs)",
         Internal::Layer(if o.ui {
-            let mut v = vec![
-                "common",
-                "laravel",
-                "ui-blade",
-                "laravel-ds",
-                "site-laravel",
-            ];
+            let mut v = vec!["common", "laravel"];
+            if o.kit {
+                v.extend(["ui-blade", "laravel-ds"]);
+            }
+            v.push("site-laravel");
             if o.starwind {
                 v.push("laravel-starwind");
             }
@@ -347,7 +369,7 @@ pub fn steps(req: &Request, o: &LaravelOptions) -> Vec<Step> {
             vec!["common", "laravel"]
         }),
     ));
-    if o.ui {
+    if o.ui && o.kit {
         steps.push(Step::internal(
             "design-kit",
             Phase::Layer,
@@ -365,12 +387,14 @@ pub fn steps(req: &Request, o: &LaravelOptions) -> Vec<Step> {
                 Internal::DesignTheme(t.clone(), DesignTarget::Laravel),
             ));
         }
-        steps.push(Step::run(
-            "npm-build",
-            Phase::Install,
-            "Compiler les assets du design kit (npm run build : Vite + Tailwind v4)",
-            Cmd::new("npm", &["run", "build"], Cwd::Project),
-        ));
+        if o.kit {
+            steps.push(Step::run(
+                "npm-build",
+                Phase::Install,
+                "Compiler les assets du design kit (npm run build : Vite + Tailwind v4)",
+                Cmd::new("npm", &["run", "build"], Cwd::Project),
+            ));
+        }
     }
     steps.push(Step::internal(
         "routes",

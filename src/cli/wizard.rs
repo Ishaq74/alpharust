@@ -5,7 +5,7 @@ use crate::scaffold::laravel::{Database, LaravelOptions, Starter};
 use crate::scaffold::platform::{Db, UiKit, AUTH_PLUGINS, LOCALES};
 use crate::scaffold::rust::{CrateKind, RustOptions, DEPS};
 use crate::scaffold::theme::ThemeColors;
-use crate::scaffold::wagtail::{valid_pip_spec, WagtailOptions};
+use crate::scaffold::wagtail::{valid_pip_spec, WagtailDb, WagtailOptions};
 use crate::scaffold::{Framework, Options, Request};
 use anyhow::{anyhow, Result};
 use dialoguer::{theme::ColorfulTheme, Confirm, Input, MultiSelect, Select};
@@ -242,8 +242,16 @@ pub fn ask_with(
                     "MySQL (.env configuré, migration à lancer)".into(),
                 ),
                 (
+                    Database::Mariadb,
+                    "MariaDB (pilote officiel mariadb, .env configuré)".into(),
+                ),
+                (
                     Database::Pgsql,
                     "PostgreSQL (.env configuré, migration à lancer)".into(),
+                ),
+                (
+                    Database::Sqlsrv,
+                    "SQL Server (pilote officiel sqlsrv, extension pdo_sqlsrv)".into(),
                 ),
             ];
             let database = select(p, "Base de données", &dbs, 0)?;
@@ -256,22 +264,24 @@ pub fn ask_with(
             } else {
                 false
             };
-            let ui = starter == Starter::None
-                && confirm(
+            let site = if starter == Starter::None {
+                select(
                     p,
-                    "Catalogue de composants (design kit CSS, page /components) ?",
-                    false,
-                )?;
-            let starwind = ui
-                && select(
-                    p,
-                    "Kit de composants",
+                    "Site vitrine",
                     &[
-                        (false, "CSS pur (design kit)".to_string()),
-                        (true, "Tailwind + Starwind".to_string()),
+                        (0u8, "Aucun (squelette Laravel seul)".into()),
+                        (1, "Site sans kit (vous apportez vos styles)".into()),
+                        (2, "CSS pur (design kit, page /components)".into()),
+                        (3, "Tailwind + Starwind".into()),
                     ],
                     0,
-                )?;
+                )?
+            } else {
+                0
+            };
+            let ui = site > 0;
+            let kit = site >= 2;
+            let starwind = site == 3;
             let auth = ui
                 && confirm(
                     p,
@@ -286,6 +296,7 @@ pub fn ask_with(
                 frontend,
                 ui,
                 starwind,
+                kit,
                 theme: None,
                 auth,
                 icons: None,
@@ -305,22 +316,41 @@ pub fn ask_with(
                     }
                 },
             )?;
-            let migrate = confirm(p, "Exécuter `manage.py migrate` ?", true)?;
-            let ui = confirm(
+            let database = select(
                 p,
-                "Catalogue de composants (design kit CSS, page /components/) ?",
-                false,
+                "Base de données",
+                &[
+                    (WagtailDb::Sqlite, "SQLite (défaut, zéro service)".into()),
+                    (
+                        WagtailDb::Postgres,
+                        "PostgreSQL (psycopg, .env configuré)".into(),
+                    ),
+                    (
+                        WagtailDb::Mysql,
+                        "MySQL (mysqlclient, .env configuré)".into(),
+                    ),
+                ],
+                0,
             )?;
-            let starwind = ui
-                && select(
-                    p,
-                    "Kit de composants",
-                    &[
-                        (false, "CSS pur (design kit)".to_string()),
-                        (true, "Tailwind + Starwind".to_string()),
-                    ],
-                    0,
-                )?;
+            let migrate = confirm(
+                p,
+                "Exécuter `manage.py migrate` ?",
+                database == WagtailDb::Sqlite,
+            )?;
+            let site = select(
+                p,
+                "Site vitrine",
+                &[
+                    (0u8, "Aucun (squelette Wagtail seul)".into()),
+                    (1, "Site sans kit (vous apportez vos styles)".into()),
+                    (2, "CSS pur (design kit, page /components/)".into()),
+                    (3, "Tailwind + Starwind".into()),
+                ],
+                0,
+            )?;
+            let ui = site > 0;
+            let kit = site >= 2;
+            let starwind = site == 3;
             let auth = ui
                 && confirm(
                     p,
@@ -329,9 +359,11 @@ pub fn ask_with(
                 )?;
             Options::Wagtail(WagtailOptions {
                 packages: extra.split_whitespace().map(String::from).collect(),
+                database,
                 migrate,
                 ui,
                 starwind,
+                kit,
                 theme: None,
                 auth,
                 icons: None,
@@ -418,6 +450,11 @@ fn platform_prompts(p: &mut dyn Prompter, o: &mut AstroOptions) -> Result<()> {
         (Db::None, "Aucune (site statique)".to_string()),
         (Db::Sqlite, "SQLite local (zéro service)".to_string()),
         (Db::Postgres, "PostgreSQL (comme atomic)".to_string()),
+        (
+            Db::Mysql,
+            "MySQL (mysql2, dialecte Drizzle mysql)".to_string(),
+        ),
+        (Db::Libsql, "libSQL / Turso (@libsql/client)".to_string()),
     ];
     o.database = select(p, "Base de données (Drizzle ORM)", &dbs, 0)?;
     if o.database != Db::None {
@@ -650,9 +687,9 @@ mod tests {
         let mut s = Script::new(vec![
             A::Text("vitrine"),
             A::Text("django-extensions"), // paquets pip
+            A::Default,                   // SQLite
             A::Yes,                       // migrate
-            A::Yes,                       // catalogue
-            A::Pick(1),                   // Starwind
+            A::Pick(3),                   // site Tailwind + Starwind
             A::Yes,                       // comptes
             A::Many(&[1]),                // une seule langue cochée (pas le français)
             A::Yes,                       // vérifier (install forcé en Wagtail)
@@ -693,8 +730,7 @@ mod tests {
             ),
             A::Default, // SQLite
             A::No,      // assets npm
-            A::Yes,     // catalogue
-            A::Pick(0), // CSS pur
+            A::Pick(2), // site CSS pur (design kit)
             A::No,      // comptes
             A::Default, // langues par défaut
             A::Yes,

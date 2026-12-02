@@ -50,6 +50,92 @@ export async function closeDb(): Promise<void> {
   instance = null;
 }
 @@else@@
+@@if mysql@@
+import { drizzle, type MySql2Database } from 'drizzle-orm/mysql2';
+import mysql from 'mysql2/promise';
+import * as schema from './schemas';
+import { getDbUrl, getPoolConfig } from './env';
+
+export { schema };
+export type DrizzleDB = MySql2Database<typeof schema>;
+
+let instance: { pool: mysql.Pool; db: DrizzleDB; healthy: boolean } | null = null;
+
+function create() {
+  const url = getDbUrl();
+  const cfg = getPoolConfig();
+  const pool = mysql.createPool({
+    uri: url,
+    ssl: url.includes('ssl') ? { rejectUnauthorized: true } : undefined,
+    connectionLimit: cfg.max,
+    idleTimeout: cfg.idleTimeoutMillis,
+    connectTimeout: cfg.connectionTimeoutMillis,
+  });
+  return { pool, db: drizzle(pool, { schema, mode: 'default' }), healthy: true };
+}
+
+/** Connexion paresseuse : rien n'est ouvert tant qu'une requête n'est pas faite. */
+export function getDrizzle(): DrizzleDB {
+  instance ??= create();
+  return instance.db;
+}
+
+export async function checkConnection(): Promise<{ ok: boolean }> {
+  try {
+    getDrizzle();
+    const conn = await instance!.pool.getConnection();
+    await conn.query('SELECT 1');
+    conn.release();
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function closeDb(): Promise<void> {
+  if (instance) await instance.pool.end();
+  instance = null;
+}
+@@else@@
+@@if libsql@@
+import { createClient, type Client } from '@libsql/client';
+import { drizzle, type LibSQLDatabase } from 'drizzle-orm/libsql';
+import * as schema from './schemas';
+import { getDbUrl } from './env';
+
+export { schema };
+export type DrizzleDB = LibSQLDatabase<typeof schema>;
+
+let instance: { client: Client; db: DrizzleDB } | null = null;
+
+function create() {
+  const url = getDbUrl();
+  const authToken = process.env.TURSO_AUTH_TOKEN;
+  const client = createClient(authToken ? { url, authToken } : { url });
+  return { client, db: drizzle(client, { schema }) };
+}
+
+/** Connexion paresseuse : rien n'est ouvert tant qu'une requête n'est pas faite. */
+export function getDrizzle(): DrizzleDB {
+  instance ??= create();
+  return instance.db;
+}
+
+export async function checkConnection(): Promise<{ ok: boolean }> {
+  try {
+    getDrizzle();
+    await instance!.client.execute('SELECT 1');
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function closeDb(): Promise<void> {
+  instance?.client.close();
+  instance = null;
+}
+@@else@@
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { mkdirSync } from 'node:fs';
@@ -91,6 +177,8 @@ export async function closeDb(): Promise<void> {
   instance?.sqlite.close();
   instance = null;
 }
+@@end@@
+@@end@@
 @@end@@
 
 /** Proxy paresseux pour les bibliothèques qui reçoivent la base à l'initialisation (Better Auth). */

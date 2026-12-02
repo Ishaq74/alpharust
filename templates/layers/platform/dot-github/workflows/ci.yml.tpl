@@ -30,6 +30,24 @@ jobs:
       DB_ENV: TEST
       DATABASE_URL_TEST: postgresql://localhost:5432/@@db_name@@_test
 @@end@@
+@@if mysql@@
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: @@db_name@@_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DB_ENV: TEST
+      DATABASE_URL_TEST: mysql://root:root@127.0.0.1:3306/@@db_name@@_test
+@@end@@
     steps:
       - uses: actions/checkout@v4
 @@if pnpm@@
