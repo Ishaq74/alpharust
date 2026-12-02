@@ -134,7 +134,8 @@ def write_all():
     root = _repo_root()
     layers = os.path.join(root, 'templates', 'layers')
     _write_astro(os.path.join(layers, 'platform', 'src', 'lib', 'smtp'))
-    # Laravel / Wagtail : ajoutés progressivement ; les chaînes MAIL restent la source unique.
+    _write_laravel(os.path.join(layers, 'site-laravel', 'app', 'Support'))
+    _write_django(os.path.join(layers, 'site-wagtail', 'layout'))
 
 
 def _write_astro(out):
@@ -289,4 +290,274 @@ export function contactNotice(opts: { locale: string; site: string; fields: Reco
     # because of %s interpolation. After interpolation, %% becomes %. Good.
     path = os.path.join(out, 'templates.ts.tpl')
     with open(path, 'w', encoding='utf-8') as f:
+        f.write(body)
+
+
+def _php_json():
+    import json
+    return json.dumps(MAIL, ensure_ascii=False, indent=4)
+
+
+def _write_laravel(out):
+    os.makedirs(out, exist_ok=True)
+    body = r'''@@meta when=smtp@@
+<?php
+
+namespace App\Support;
+
+/** Modèles d'e-mail du site (mêmes textes et mise en page que Nodemailer / Django). */
+class SiteMail
+{
+    /** @return array<string, array<string, string>> */
+    public static function catalog(): array
+    {
+        return json_decode(<<<'JSON'
+__MAIL_JSON__
+JSON, true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    /** @return array<string, string> */
+    public static function strings(string $locale): array
+    {
+        $all = self::catalog();
+
+        return $all[$locale] ?? $all['fr'];
+    }
+
+    /**
+     * @param  array<string, string>  $vars
+     */
+    public static function fill(string $template, array $vars): string
+    {
+        foreach ($vars as $k => $v) {
+            $template = str_replace('{'.$k.'}', $v, $template);
+        }
+
+        return $template;
+    }
+
+    /**
+     * @param  array{heading: string, greeting: string, body: string, footnote: string, buttonText?: string, buttonUrl?: string, extra?: string}  $opts
+     * @return array{html: string, text: string}
+     */
+    public static function renderLayout(string $locale, string $site, array $opts): array
+    {
+        $dir = $locale === 'ar' ? 'rtl' : 'ltr';
+        $align = $dir === 'rtl' ? 'right' : 'left';
+        $esc = fn (string $s) => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $h = $esc($opts['heading']);
+        $g = $esc($opts['greeting']);
+        $b = nl2br($esc($opts['body']));
+        $fn = $esc($opts['footnote']);
+        $t = self::strings($locale);
+        $footer = $esc(self::fill($t['footer'], ['site' => $site]));
+        $button = '';
+        $url = $opts['buttonUrl'] ?? '';
+        if ($url !== '') {
+            $label = $esc($opts['buttonText'] ?? '');
+            $u = $esc($url);
+            $fallback = $esc($t['fallback']);
+            $button = '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto 28px"><tr><td style="border-radius:8px;background-color:#4f46e5"><a href="'.$u.'" style="display:inline-block;padding:12px 24px;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif">'.$label.'</a></td></tr></table>'
+                .'<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td>'
+                .'<p style="margin:0 0 6px;font-size:12px;color:#64748b;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;text-align:'.$align.'">'.$fallback.'</p>'
+                .'<p style="margin:0;font-size:12px;color:#4f46e5;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;word-break:break-all;text-align:'.$align.'">'.$u.'</p>'
+                .'</td></tr></table>';
+        }
+        $ex = $opts['extra'] ?? '';
+        $exHtml = $ex !== '' ? '<p style="margin:0 0 20px;font-size:13px;color:#94a3b8;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;text-align:center">'.$esc($ex).'</p>' : '';
+        $html = '<!DOCTYPE html><html lang="'.$esc($locale).'" dir="'.$dir.'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.$h.'</title></head>'
+            .'<body style="margin:0;padding:0;background-color:#f8fafc"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f8fafc"><tr><td style="padding:40px 16px" align="center">'
+            .'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background-color:#ffffff;border-radius:16px;border:1px solid #e2e8f0;overflow:hidden">'
+            .'<tr><td style="height:4px;background-color:#4f46e5" aria-hidden="true"></td></tr>'
+            .'<tr><td style="padding:32px 40px 0;text-align:center;font-size:20px;font-weight:700;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif">'.$esc($site).'</td></tr>'
+            .'<tr><td style="padding:32px 40px"><h1 style="margin:0 0 20px;font-size:24px;font-weight:700;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;text-align:'.$align.'">'.$h.'</h1>'
+            .'<p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;text-align:'.$align.'">'.$g.'</p>'
+            .'<p style="margin:0 0 28px;font-size:15px;color:#475569;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;text-align:'.$align.';line-height:1.6">'.$b.'</p>'
+            .$button.$exHtml
+            .'<hr style="border:none;border-top:1px solid #e2e8f0;margin:0 0 20px">'
+            .'<p style="margin:0;font-size:13px;color:#94a3b8;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;text-align:'.$align.'">'.$fn.'</p></td></tr>'
+            .'<tr><td style="padding:0 40px 28px;text-align:center;font-size:11px;color:#94a3b8;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif">'.$footer.'</td></tr>'
+            .'</table></td></tr></table></body></html>';
+        $lines = [$opts['greeting'], '', $opts['body']];
+        if ($url !== '') {
+            $lines[] = '';
+            $lines[] = '→ '.$url;
+        }
+        if ($ex !== '') {
+            $lines[] = '';
+            $lines[] = $ex;
+        }
+        $lines[] = '';
+        $lines[] = '---';
+        $lines[] = $opts['footnote'];
+
+        return ['html' => $html, 'text' => implode("\n", $lines)];
+    }
+
+    /** @return array{subject: string, html: string, text: string} */
+    public static function verifyEmail(string $locale, string $site, string $userName, string $url): array
+    {
+        $t = self::strings($locale);
+        $vars = ['name' => $userName, 'site' => $site];
+        $rendered = self::renderLayout($locale, $site, [
+            'heading' => $t['verify_heading'],
+            'greeting' => self::fill($t['verify_greeting'], $vars),
+            'body' => $t['verify_body'],
+            'buttonText' => $t['verify_button'],
+            'buttonUrl' => $url,
+            'footnote' => self::fill($t['verify_ignore'], $vars),
+        ]);
+
+        return ['subject' => $t['verify_subject'].' — '.$site] + $rendered;
+    }
+
+    /** @return array{subject: string, html: string, text: string} */
+    public static function resetPassword(string $locale, string $site, string $userName, string $url): array
+    {
+        $t = self::strings($locale);
+        $vars = ['name' => $userName, 'site' => $site];
+        $rendered = self::renderLayout($locale, $site, [
+            'heading' => $t['reset_heading'],
+            'greeting' => self::fill($t['reset_greeting'], $vars),
+            'body' => $t['reset_body'],
+            'buttonText' => $t['reset_button'],
+            'buttonUrl' => $url,
+            'extra' => $t['reset_expiry'],
+            'footnote' => self::fill($t['reset_ignore'], $vars),
+        ]);
+
+        return ['subject' => $t['reset_subject'].' — '.$site] + $rendered;
+    }
+
+    /**
+     * @param  array<string, string>  $fields
+     * @return array{subject: string, html: string, text: string}
+     */
+    public static function contactNotice(string $locale, string $site, array $fields): array
+    {
+        $t = self::strings($locale);
+        $parts = [];
+        foreach ($fields as $k => $v) {
+            if ($k === 'locale' || $k === 'lang' || $v === '' || $v === null) {
+                continue;
+            }
+            $parts[] = $k.': '.$v;
+        }
+        $rendered = self::renderLayout($locale, $site, [
+            'heading' => $t['contact_heading'],
+            'greeting' => $site,
+            'body' => implode("\n\n", $parts),
+            'footnote' => $t['contact_footer'],
+        ]);
+
+        return ['subject' => $t['contact_subject'].' — '.$site] + $rendered;
+    }
+}
+'''
+    body = body.replace('__MAIL_JSON__', _php_json())
+    with open(os.path.join(out, 'SiteMail.php.tpl'), 'w', encoding='utf-8') as f:
+        f.write(body)
+
+
+def _write_django(out):
+    os.makedirs(out, exist_ok=True)
+    import json
+    body = '''@@meta when=smtp@@
+"""Modèles d'e-mail du site (mêmes textes et mise en page que Nodemailer / Laravel)."""
+from __future__ import annotations
+
+import html
+import json
+
+MAIL = json.loads(r"""
+__MAIL_JSON__
+""")
+
+RTL = {"ar"}
+
+
+def strings(locale: str) -> dict:
+    return MAIL.get(locale) or MAIL["fr"]
+
+
+def fill(template: str, **vars) -> str:
+    for k, v in vars.items():
+        template = template.replace("{" + k + "}", str(v))
+    return template
+
+
+def render_layout(locale: str, site: str, *, heading: str, greeting: str, body: str, footnote: str,
+                  button_text: str = "", button_url: str = "", extra: str = "") -> dict:
+    t = strings(locale)
+    direction = "rtl" if locale in RTL else "ltr"
+    align = "right" if direction == "rtl" else "left"
+    esc = html.escape
+    h, g, b, fn = esc(heading), esc(greeting), esc(body).replace("\\n", "<br>"), esc(footnote)
+    footer = esc(fill(t["footer"], site=site))
+    button = ""
+    if button_url:
+        u, label, fallback = esc(button_url), esc(button_text), esc(t["fallback"])
+        button = (
+            f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto 28px"><tr>'
+            f'<td style="border-radius:8px;background-color:#4f46e5"><a href="{u}" style="display:inline-block;padding:12px 24px;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,\\'Segoe UI\\',Roboto,sans-serif">{label}</a></td></tr></table>'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td>'
+            f'<p style="margin:0 0 6px;font-size:12px;color:#64748b;font-family:-apple-system,BlinkMacSystemFont,\\'Segoe UI\\',Roboto,sans-serif;text-align:{align}">{fallback}</p>'
+            f'<p style="margin:0;font-size:12px;color:#4f46e5;font-family:-apple-system,BlinkMacSystemFont,\\'Segoe UI\\',Roboto,sans-serif;word-break:break-all;text-align:{align}">{u}</p>'
+            f"</td></tr></table>"
+        )
+    ex_html = (
+        f'<p style="margin:0 0 20px;font-size:13px;color:#94a3b8;font-family:-apple-system,BlinkMacSystemFont,\\'Segoe UI\\',Roboto,sans-serif;text-align:center">{esc(extra)}</p>'
+        if extra else ""
+    )
+    html_doc = (
+        f'<!DOCTYPE html><html lang="{esc(locale)}" dir="{direction}"><head><meta charset="utf-8">'
+        f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{h}</title></head>'
+        f'<body style="margin:0;padding:0;background-color:#f8fafc"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f8fafc">'
+        f'<tr><td style="padding:40px 16px" align="center"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background-color:#ffffff;border-radius:16px;border:1px solid #e2e8f0;overflow:hidden">'
+        f'<tr><td style="height:4px;background-color:#4f46e5" aria-hidden="true"></td></tr>'
+        f'<tr><td style="padding:32px 40px 0;text-align:center;font-size:20px;font-weight:700;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,\\'Segoe UI\\',Roboto,sans-serif">{esc(site)}</td></tr>'
+        f'<tr><td style="padding:32px 40px"><h1 style="margin:0 0 20px;font-size:24px;font-weight:700;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,\\'Segoe UI\\',Roboto,sans-serif;text-align:{align}">{h}</h1>'
+        f'<p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,\\'Segoe UI\\',Roboto,sans-serif;text-align:{align}">{g}</p>'
+        f'<p style="margin:0 0 28px;font-size:15px;color:#475569;font-family:-apple-system,BlinkMacSystemFont,\\'Segoe UI\\',Roboto,sans-serif;text-align:{align};line-height:1.6">{b}</p>'
+        f'{button}{ex_html}<hr style="border:none;border-top:1px solid #e2e8f0;margin:0 0 20px">'
+        f'<p style="margin:0;font-size:13px;color:#94a3b8;font-family:-apple-system,BlinkMacSystemFont,\\'Segoe UI\\',Roboto,sans-serif;text-align:{align}">{fn}</p></td></tr>'
+        f'<tr><td style="padding:0 40px 28px;text-align:center;font-size:11px;color:#94a3b8;font-family:-apple-system,BlinkMacSystemFont,\\'Segoe UI\\',Roboto,sans-serif">{footer}</td></tr>'
+        f'</table></td></tr></table></body></html>'
+    )
+    lines = [greeting, "", body]
+    if button_url:
+        lines += ["", f"→ {button_url}"]
+    if extra:
+        lines += ["", extra]
+    lines += ["", "---", footnote]
+    return {"html": html_doc, "text": "\\n".join(lines)}
+
+
+def verify_email(locale: str, site: str, user_name: str, url: str) -> dict:
+    t = strings(locale)
+    vars_ = dict(name=user_name, site=site)
+    rendered = render_layout(locale, site, heading=t["verify_heading"], greeting=fill(t["verify_greeting"], **vars_),
+                             body=t["verify_body"], button_text=t["verify_button"], button_url=url,
+                             footnote=fill(t["verify_ignore"], **vars_))
+    return {"subject": f'{t["verify_subject"]} — {site}', **rendered}
+
+
+def reset_password(locale: str, site: str, user_name: str, url: str) -> dict:
+    t = strings(locale)
+    vars_ = dict(name=user_name, site=site)
+    rendered = render_layout(locale, site, heading=t["reset_heading"], greeting=fill(t["reset_greeting"], **vars_),
+                             body=t["reset_body"], button_text=t["reset_button"], button_url=url, extra=t["reset_expiry"],
+                             footnote=fill(t["reset_ignore"], **vars_))
+    return {"subject": f'{t["reset_subject"]} — {site}', **rendered}
+
+
+def contact_notice(locale: str, site: str, fields: dict) -> dict:
+    t = strings(locale)
+    parts = [f"{k}: {v}" for k, v in fields.items() if k not in {"locale", "lang"} and v]
+    rendered = render_layout(locale, site, heading=t["contact_heading"], greeting=site,
+                             body="\\n\\n".join(parts), footnote=t["contact_footer"])
+    return {"subject": f'{t["contact_subject"]} — {site}', **rendered}
+'''
+    body = body.replace('__MAIL_JSON__', json.dumps(MAIL, ensure_ascii=False, indent=2))
+    with open(os.path.join(out, 'site_mail.py.tpl'), 'w', encoding='utf-8') as f:
         f.write(body)

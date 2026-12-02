@@ -340,6 +340,7 @@ AUTH_FORM = [E('section', cls('site-section site-auth'), [E('div', cls('site-con
                 C('AlertTitle', [], [O(V('page.notice'))])])]),
             E('form', [('class', 'site-form'), ('method', 'post'), ('action', V('page.action'))], [
                 Csrf(),
+                If(V('page.token'), [E('input', [('type', 'hidden'), ('name', 'token'), ('value', V('page.token'))], void=True)]),
                 E('input', [('type', 'hidden'), ('name', 'locale'), ('value', V('site.locale'))], void=True),
                 For('field', V('page.fields'), [E('div', cls('site-field'), [
                     C('Label', [('for', V('field.id'))], [O(V('field.label'))]),

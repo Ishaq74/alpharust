@@ -273,6 +273,7 @@ export function authPage(kind: AuthKind, state: AuthState = {}, locale = DEFAULT
       label: ui[`field_${f.name}`],
       value: f.type === 'password' ? '' : (state.values?.[f.name] ?? ''),
     })),
+    token: state.values?.token ?? '',
     forgot_url: kind === 'sign_in' ? href(all.auth.routes.forgot, locale) : '',
     forgot_label: kind === 'sign_in' ? ui.forgot : '',
     alt_text: backToSignIn ? ui.have_account : ui[kind === 'sign_in' ? 'no_account' : 'have_account'],

@@ -67,6 +67,11 @@ const site = await getSite(Astro.url.pathname, Astro.locals.user);
           </Fragment>
         )}
         <form class="site-form" method="post" action={page.action}>
+          {page.token && (
+            <Fragment>
+              <input type="hidden" name="token" value={page.token} />
+            </Fragment>
+          )}
           <input type="hidden" name="locale" value={site.locale} />
           {(page.fields ?? []).map((field: any) => (
             <Fragment>

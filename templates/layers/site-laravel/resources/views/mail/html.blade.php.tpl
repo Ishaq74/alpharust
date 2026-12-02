@@ -1,0 +1,2 @@
+@@meta when=smtp@@
+{!! $html !!}

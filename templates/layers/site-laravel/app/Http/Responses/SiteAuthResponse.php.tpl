@@ -16,7 +16,17 @@ class SiteAuthResponse implements LoginResponse, LogoutResponse, RegisterRespons
     {
         $locale = (string) $request->input('locale');
         $locale = array_key_exists($locale, config('site.locales')) ? $locale : config('site.locale');
-        $to = $request->routeIs('logout') ? '/' : config('site.auth.routes.account');
+        $to = '/';
+        if (! $request->routeIs('logout')) {
+@@if smtp@@
+            $user = $request->user();
+            $to = ($user && method_exists($user, 'hasVerifiedEmail') && ! $user->hasVerifiedEmail())
+                ? config('site.auth.routes.verify')
+                : config('site.auth.routes.account');
+@@else@@
+            $to = config('site.auth.routes.account');
+@@end@@
+        }
 
         return redirect(SiteData::href($to, $locale));
     }

@@ -364,26 +364,45 @@ final class SiteData
      * @param  array<string, mixed>  $values
      * @return array<string, mixed>
      */
-    public static function authPage(string $kind, ?string $error = null, array $values = []): array
+    public static function authPage(string $kind, ?string $error = null, array $values = [], ?string $notice = null): array
     {
         $ui = trans('site.ui');
-        $other = $kind === 'sign_in' ? 'sign_up' : 'sign_in';
+        $other = $kind === 'sign_up' ? 'sign_in' : 'sign_up';
+        $back = in_array($kind, ['forgot', 'reset', 'verify'], true);
+        $fields = config('site.auth.fields.'.$kind);
+        if ($kind === 'reset') {
+            // Fortify attend `password_confirmation` et l'e-mail (https://laravel.com/docs/fortify#resetting-the-password).
+            $fields = array_map(function (array $f) {
+                if ($f['name'] === 'password_confirm') {
+                    $f['name'] = 'password_confirmation';
+                }
+                return $f;
+            }, $fields);
+            $hasEmail = (bool) array_filter($fields, fn (array $f) => $f['name'] === 'email');
+            if (! $hasEmail) {
+                array_unshift($fields, ['name' => 'email', 'type' => 'email', 'autocomplete' => 'email']);
+            }
+        }
 
         return [
             'title' => $ui[$kind],
             'lead' => $ui[$kind.'_lead'],
-            'submit' => $ui[$kind.'_submit'],
+            'submit' => $kind === 'verify' ? $ui['verify_resend'] : $ui[$kind.'_submit'],
             'error' => $error,
+            'notice' => $notice,
+            'token' => (string) ($values['token'] ?? ''),
             // Formulaire envoyé aux routes POST de Fortify (config/fortify.php : paths).
             'action' => url(config('site.auth.routes.'.$kind)),
             'fields' => array_map(fn (array $f) => $f + [
                 'id' => 'auth-'.$f['name'],
-                'label' => $ui['field_'.$f['name']],
+                'label' => $ui['field_'.($f['name'] === 'password_confirmation' ? 'password_confirm' : $f['name'])],
                 'value' => $f['type'] === 'password' ? '' : (string) ($values[$f['name']] ?? ''),
-            ], config('site.auth.fields.'.$kind)),
-            'alt_text' => $ui[$kind === 'sign_in' ? 'no_account' : 'have_account'],
-            'alt_label' => $ui[$other],
-            'alt_url' => self::href(config('site.auth.routes.'.$other)),
+            ], $fields),
+            'forgot_url' => $kind === 'sign_in' ? self::href(config('site.auth.routes.forgot')) : '',
+            'forgot_label' => $kind === 'sign_in' ? $ui['forgot'] : '',
+            'alt_text' => $back ? $ui['have_account'] : $ui[$kind === 'sign_in' ? 'no_account' : 'have_account'],
+            'alt_label' => $back ? $ui['sign_in'] : $ui[$other],
+            'alt_url' => self::href(config('site.auth.routes.'.($back ? 'sign_in' : $other))),
         ];
     }
 
@@ -505,6 +524,24 @@ class SiteServiceProvider extends ServiceProvider
 @@if auth@@
         // Comptes : Fortify (config/fortify.php) traite les POST, le site affiche ses propres pages.
         Fortify::createUsersUsing(CreateNewUser::class);
+@@if smtp@@
+        \\Illuminate\\Auth\\Notifications\\VerifyEmail::toMailUsing(function (object $notifiable, string $url) {
+            $mail = \\App\\Support\\SiteMail::verifyEmail(app()->getLocale(), config('app.name'), $notifiable->name ?? $notifiable->email, $url);
+            return (new \\Illuminate\\Notifications\\Messages\\MailMessage)
+                ->subject($mail['subject'])
+                ->view('mail.html', $mail);
+        });
+        \\Illuminate\\Auth\\Notifications\\ResetPassword::toMailUsing(function (object $notifiable, string $token) {
+            $url = url(route('password.reset', [
+                'token' => $token,
+                'email' => $notifiable->getEmailForPasswordReset(),
+            ], false));
+            $mail = \\App\\Support\\SiteMail::resetPassword(app()->getLocale(), config('app.name'), $notifiable->name ?? $notifiable->email, $url);
+            return (new \\Illuminate\\Notifications\\Messages\\MailMessage)
+                ->subject($mail['subject'])
+                ->view('mail.html', $mail);
+        });
+@@end@@
 @@end@@
     }
 @@if auth@@
@@ -642,6 +679,15 @@ class ContactController extends Controller
             'email' => trans('site.ui.invalid_email'),
         ]);
         ContactMessage::create(['data' => $data]);
+@@if smtp@@
+        $to = env('SMTP_NOTIFY_EMAIL', env('MAIL_FROM_ADDRESS'));
+        if (is_string($to) && $to !== '') {
+            $mail = \\App\\Support\\SiteMail::contactNotice(app()->getLocale(), config('app.name'), $data);
+            \\Illuminate\\Support\\Facades\\Mail::html($mail['html'], function ($message) use ($to, $mail) {
+                $message->to($to)->subject($mail['subject']);
+            });
+        }
+@@end@@
 
         return redirect(SiteData::href('/contact'))->with('status', 'sent');
     }
@@ -881,10 +927,20 @@ foreach (array_keys(config('site.locales')) as $locale) {
             // Comptes : pages du site ; les POST (connexion, inscription, déconnexion) sont les routes de Fortify.
             Route::get('/auth/sign-in', [AccountController::class, 'signIn'])->name('auth.sign-in');
             Route::get('/auth/sign-up', [AccountController::class, 'signUp'])->name('auth.sign-up');
+            Route::get('/auth/forgot', [AccountController::class, 'forgot'])->name('auth.forgot');
+            Route::get('/auth/reset/{token}', [AccountController::class, 'reset'])->name('auth.reset');
+            Route::get('/auth/verify', [AccountController::class, 'verify'])->name('auth.verify');
             Route::get('/auth/dashboard', [AccountController::class, 'show'])->name('auth.account');
 @@end@@
         });
 }
+
+@@if auth@@
+@@if smtp@@
+// Vues désactivées dans Fortify : la notification de réinitialisation exige la route nommée `password.reset`.
+Route::get('/auth/reset/{token}', [AccountController::class, 'reset'])->name('password.reset')->middleware('web');
+@@end@@
+@@end@@
 
 // Référencement : robots.txt et plan du site XML (mêmes adresses qu'Astro et Wagtail).
 Route::get('/robots.txt', [SeoController::class, 'robots'])->name('robots');
@@ -1091,9 +1147,19 @@ return [
         'login' => '/auth/sign-in',
         'logout' => '/auth/sign-out',
         'register' => '/auth/sign-up',
+        'password.email' => '/auth/forgot',
+        'password.update' => '/auth/reset',
+        'password.reset' => '/auth/reset/{token}',
+        'verification.notice' => '/auth/verify',
+        'verification.verify' => '/auth/verify/{id}/{hash}',
+        'verification.send' => '/auth/verify',
     ],
     'features' => [
         Features::registration(),
+@@if smtp@@
+        Features::resetPasswords(),
+        Features::emailVerification(),
+@@end@@
     ],
 ];
 """
@@ -1158,7 +1224,17 @@ class SiteAuthResponse implements LoginResponse, LogoutResponse, RegisterRespons
     {
         $locale = (string) $request->input('locale');
         $locale = array_key_exists($locale, config('site.locales')) ? $locale : config('site.locale');
-        $to = $request->routeIs('logout') ? '/' : config('site.auth.routes.account');
+        $to = '/';
+        if (! $request->routeIs('logout')) {
+@@if smtp@@
+            $user = $request->user();
+            $to = ($user && method_exists($user, 'hasVerifiedEmail') && ! $user->hasVerifiedEmail())
+                ? config('site.auth.routes.verify')
+                : config('site.auth.routes.account');
+@@else@@
+            $to = config('site.auth.routes.account');
+@@end@@
+        }
 
         return redirect(SiteData::href($to, $locale));
     }
@@ -1195,7 +1271,15 @@ class AccountController extends Controller
             });
         }
 
-        return view('site.auth', ['page' => SiteData::authPage('sign_in', $error, $request->old())]);
+        $notice = null;
+        if ($request->session()->get('status')) {
+            $notice = trans('site.ui.forgot_sent');
+        }
+        if ($request->query('reset') === '1') {
+            $notice = trans('site.ui.reset_done');
+        }
+
+        return view('site.auth', ['page' => SiteData::authPage('sign_in', $error, $request->old(), $notice)]);
     }
 
     public function signUp(Request $request): View|RedirectResponse
@@ -1217,7 +1301,48 @@ class AccountController extends Controller
             return redirect(SiteData::href(config('site.auth.routes.sign_in')));
         }
 
+@@if smtp@@
+        if (method_exists($user, 'hasVerifiedEmail') && ! $user->hasVerifiedEmail()) {
+            return redirect(SiteData::href(config('site.auth.routes.verify')));
+        }
+@@end@@
+
         return view('site.account', ['page' => SiteData::accountPage($user)]);
+    }
+
+    public function forgot(Request $request): View|RedirectResponse
+    {
+        if ($request->user()) {
+            return redirect(SiteData::href(config('site.auth.routes.account')));
+        }
+        $notice = $request->session()->get('status') ? trans('site.ui.forgot_sent') : null;
+
+        return view('site.auth', ['page' => SiteData::authPage('forgot', null, $request->old(), $notice)]);
+    }
+
+    public function reset(Request $request, ?string $token = null): View|RedirectResponse
+    {
+        if ($request->user()) {
+            return redirect(SiteData::href(config('site.auth.routes.account')));
+        }
+        $values = $request->old() + ['token' => $token ?? $request->query('token', '')];
+        $bag = $request->session()->get('errors')?->getBag('default');
+        $error = $bag && $bag->any() ? trans('site.ui.err_generic') : null;
+
+        return view('site.auth', ['page' => SiteData::authPage('reset', $error, $values)]);
+    }
+
+    public function verify(Request $request): View|RedirectResponse
+    {
+        $notice = null;
+        if ($request->session()->get('status') || $request->query('sent') === '1') {
+            $notice = trans('site.ui.verify_sent');
+        }
+        if ($request->query('ok') === '1' || ($request->user() && method_exists($request->user(), 'hasVerifiedEmail') && $request->user()->hasVerifiedEmail())) {
+            $notice = trans('site.ui.verify_ok');
+        }
+
+        return view('site.auth', ['page' => SiteData::authPage('verify', null, $request->old(), $notice)]);
     }
 }
 """
@@ -1257,13 +1382,27 @@ class AuthTest extends TestCase
         $this->get('/es/auth/sign-up')->assertOk()->assertSee('Crear mi cuenta');
 @@end@@
         $this->get('/auth/dashboard')->assertRedirect('/auth/sign-in');
+        $this->get('/auth/forgot')->assertOk()->assertSee('Mot de passe oublié');
+        $this->get('/auth/verify')->assertOk()->assertSee('Vérifiez votre e-mail');
     }
 
     public function test_sign_up_sign_out_and_sign_in(): void
     {
+@@if smtp@@
+        \\Illuminate\\Support\\Facades\\Notification::fake();
+        $this->post('/auth/sign-up', ['name' => 'Ada', 'email' => 'ada@example.com', 'password' => 'motdepasse', 'locale' => 'fr'])
+            ->assertRedirect('/auth/verify');
+        $this->assertAuthenticated();
+        $user = User::query()->where('email', 'ada@example.com')->first();
+        $this->assertNotNull($user);
+        $this->assertFalse($user->hasVerifiedEmail());
+        \\Illuminate\\Support\\Facades\\Notification::assertSentTo($user, \\Illuminate\\Auth\\Notifications\\VerifyEmail::class);
+        $user->markEmailAsVerified();
+@@else@@
         $this->post('/auth/sign-up', ['name' => 'Ada', 'email' => 'ada@example.com', 'password' => 'motdepasse', 'locale' => 'fr'])
             ->assertRedirect('/auth/dashboard');
         $this->assertAuthenticated();
+@@end@@
         $this->get('/auth/dashboard')->assertOk()->assertSee('ada@example.com')->assertSee('href="/auth/dashboard"', false);
 @@if lang_en@@
         $this->post('/auth/sign-out', ['locale' => 'en'])->assertRedirect('/en');
@@ -1291,6 +1430,48 @@ class AuthTest extends TestCase
         $this->get('/auth/sign-up')->assertSee('Le mot de passe doit contenir au moins 8 caractères.');
     }
 }
+"""
+
+USER_MODEL = AUTH_META + """<?php
+
+namespace App\\Models;
+
+@@if smtp@@
+use Illuminate\\Contracts\\Auth\\MustVerifyEmail;
+@@end@@
+use Illuminate\\Database\\Eloquent\\Factories\\HasFactory;
+use Illuminate\\Foundation\\Auth\\User as Authenticatable;
+use Illuminate\\Notifications\\Notifiable;
+
+/** Compte du site (modèle officiel Laravel, avec vérification d'e-mail si un transport SMTP est configuré). */
+class User extends Authenticatable@@if smtp@@ implements MustVerifyEmail@@end@@
+{
+    /** @use HasFactory<\\Database\\Factories\\UserFactory> */
+    use HasFactory, Notifiable;
+
+    protected $fillable = [
+        'name',
+        'email',
+        'password',
+    ];
+
+    protected $hidden = [
+        'password',
+        'remember_token',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'email_verified_at' => 'datetime',
+            'password' => 'hashed',
+        ];
+    }
+}
+"""
+
+MAIL_HTML = """@@meta when=smtp@@
+{!! $html !!}
 """
 
 ROOT_LAYERS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'templates', 'layers'))
@@ -1430,6 +1611,8 @@ def files(cat, css):
         'app/Http/Responses/SiteAuthResponse.php.tpl': AUTH_RESPONSE,
         'app/Http/Controllers/AccountController.php.tpl': ACCOUNT_CONTROLLER,
         'tests/Feature/AuthTest.php.tpl': AUTH_TEST,
+        'app/Models/User.php.tpl': USER_MODEL,
+        'resources/views/mail/html.blade.php.tpl': MAIL_HTML,
         'resources/views/site/auth.blade.php.tpl': AUTH_META + "{{-- Connexion / inscription (comptes : --auth). --}}\n" + GEN
             + "<x-layouts.site :title=\"$page['title']\">\n" + Blade(cat).nodes(TPL.AUTH_FORM, 1) + "</x-layouts.site>\n",
         'resources/views/site/account.blade.php.tpl': AUTH_META + GEN
