@@ -86,8 +86,15 @@ async def run(stack, browser, out, stamp):
     check('header: Connexion après déconnexion', await account_label() == 'Connexion', await account_label())
     await page.goto(base + '/auth/sign-up')
     await submit({'name': 'Ada', 'email': email, 'password': 'motdepasse'})
-    err = await page.locator('.site-auth [data-slot=alert]').inner_text()
-    check('inscription en double', 'Un compte existe déjà avec cette adresse.' in err, err)
+    # Laravel / Wagtail affichent l'erreur ; Better Auth (vérification obligatoire) renvoie
+    # un succès générique vers /auth/verify pour ne pas révéler si l'adresse existe.
+    alert = page.locator('.site-auth [data-slot=alert]')
+    err = (await alert.inner_text()).strip() if await alert.count() else ''
+    check(
+        'inscription en double',
+        'Un compte existe déjà avec cette adresse.' in err or '/auth/verify' in page.url,
+        err or page.url,
+    )
     await page.goto(base + '/auth/sign-up')
     await submit({'name': 'Bob', 'email': f'bob-{key}-{stamp}@example.com', 'password': 'court'})
     err = await page.locator('.site-auth [data-slot=alert]').inner_text()

@@ -614,6 +614,8 @@ impl AstroOptions {
             ("concordia", self.ui == UiKit::Concordia),
             ("db", self.database != Db::None),
             ("postgres", self.database == Db::Postgres),
+            ("mysql", self.database == Db::Mysql),
+            ("libsql", self.database == Db::Libsql),
             ("sqlite", self.database == Db::Sqlite),
             ("auth", self.auth),
             ("audit", self.auth),
@@ -1393,5 +1395,35 @@ mod tests {
             }
             _ => panic!("couche attendue"),
         }
+    }
+
+    #[test]
+    fn mysql_and_libsql_are_template_flags() {
+        let o = AstroOptions {
+            database: Db::Mysql,
+            ..AstroOptions::default()
+        };
+        let f: Vec<_> = o.flags(true);
+        assert_eq!(
+            f.iter().find(|(k, _)| *k == "mysql").map(|(_, v)| *v),
+            Some(true)
+        );
+        assert_eq!(
+            f.iter().find(|(k, _)| *k == "postgres").map(|(_, v)| *v),
+            Some(false)
+        );
+        let o = AstroOptions {
+            database: Db::Libsql,
+            ..AstroOptions::default()
+        };
+        let f: Vec<_> = o.flags(true);
+        assert_eq!(
+            f.iter().find(|(k, _)| *k == "libsql").map(|(_, v)| *v),
+            Some(true)
+        );
+        assert_eq!(
+            f.iter().find(|(k, _)| *k == "mysql").map(|(_, v)| *v),
+            Some(false)
+        );
     }
 }
