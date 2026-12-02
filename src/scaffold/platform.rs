@@ -289,7 +289,7 @@ impl Db {
     pub fn driver_types(self) -> &'static str {
         match self {
             Db::Postgres => "@types/pg",
-            Db::Mysql => "@types/mysql2",
+            Db::Mysql => "", // mysql2 fournit ses propres types
             Db::Libsql => "",
             _ => "@types/better-sqlite3",
         }

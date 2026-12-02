@@ -69,6 +69,9 @@ async def run(stack, browser, out, stamp):
     await submit({'name': 'Ada Lovelace', 'email': email, 'password': 'motdepasse'})
     check('inscription -> /auth/verify', '/auth/verify' in page.url, page.url)
     link = await asyncio.to_thread(mailpit_verify_link, email)
+    # L'e-mail peut citer le port par défaut (ex. Astro 4321) : on rouvre le lien sur le serveur réellement servi.
+    src, dst = urllib.parse.urlsplit(link), urllib.parse.urlsplit(base)
+    link = urllib.parse.urlunsplit((dst.scheme, dst.netloc, src.path, src.query, src.fragment))
     check('e-mail de vérification reçu', bool(link), link)
     await page.goto(link)
     await page.goto(base + '/auth/dashboard')
