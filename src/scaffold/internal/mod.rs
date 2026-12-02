@@ -1037,23 +1037,37 @@ fn patch_django_email_settings(target: &Path, req: &Request) -> Result<()> {
         return Ok(());
     }
     let mut text = fs::read_to_string(&path)?;
-    if text.contains("AlphaRust-MAILERS") {
+    if !text.contains("AlphaRust-MAILERS") {
+        if !text.contains("import os") {
+            text = format!("import os\n{text}");
+        }
+        if !text.contains("import sys") {
+            text = text.replacen("import os\n", "import os\nimport sys\n", 1);
+            if !text.contains("import sys") {
+                text = format!("import sys\n{text}");
+            }
+        }
+        if !text.contains("def _load_dotenv(") {
+            text.push_str(DJANGO_EMAIL_SETTINGS);
+        }
+        text.push_str(DJANGO_EMAIL_VARS);
+        fs::write(&path, text)?;
+    }
+    patch_django_dev_mailers(&target.join(format!("{pkg}/settings/dev.py")))?;
+    Ok(())
+}
+
+/// `wagtail start` impose un backend console dans `settings/dev.py`, ce qui écrase le MAILERS de base.py.
+fn patch_django_dev_mailers(path: &Path) -> Result<()> {
+    if !path.is_file() {
         return Ok(());
     }
-    if !text.contains("import os") {
-        text = format!("import os\n{text}");
+    let mut text = fs::read_to_string(path)?;
+    if text.contains("AlphaRust-MAILERS-DEV") {
+        return Ok(());
     }
-    if !text.contains("import sys") {
-        text = text.replacen("import os\n", "import os\nimport sys\n", 1);
-        if !text.contains("import sys") {
-            text = format!("import sys\n{text}");
-        }
-    }
-    if !text.contains("def _load_dotenv(") {
-        text.push_str(DJANGO_EMAIL_SETTINGS);
-    }
-    text.push_str(DJANGO_EMAIL_VARS);
-    fs::write(&path, text)?;
+    text.push_str(DJANGO_EMAIL_DEV);
+    fs::write(path, text)?;
     Ok(())
 }
 
@@ -1096,6 +1110,26 @@ DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "webmaster@localhost")
 SERVER_EMAIL = os.environ.get("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
 if "test" in sys.argv:
     MAILERS = {"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}
+"##;
+
+const DJANGO_EMAIL_DEV: &str = r##"
+# AlphaRust-MAILERS-DEV — https://docs.djangoproject.com/en/stable/topics/email/#configuring-email
+# wagtail start écrase MAILERS par un backend console en dev. Si un hôte SMTP
+# est défini (.env, Mailpit), on rétablit le courrier SMTP de base.py.
+if os.environ.get("EMAIL_HOST"):
+    MAILERS = {
+        "default": {
+            "BACKEND": os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"),
+            "OPTIONS": {
+                "host": os.environ.get("EMAIL_HOST", "localhost"),
+                "port": int(os.environ.get("EMAIL_PORT", "25")),
+                "username": os.environ.get("EMAIL_HOST_USER", ""),
+                "password": os.environ.get("EMAIL_HOST_PASSWORD", ""),
+                "use_tls": os.environ.get("EMAIL_USE_TLS", "False") == "True",
+                "use_ssl": os.environ.get("EMAIL_USE_SSL", "False") == "True",
+            },
+        },
+    }
 "##;
 
 pub fn patch_wagtail_env(
@@ -1650,14 +1684,30 @@ mod tests {
         )
         .unwrap();
         let req = crate::scaffold::Request::new(crate::scaffold::Framework::Wagtail, "vitrine");
+        fs::write(
+            dir.join("dev.py"),
+            "from .base import *\n\nMAILERS = {\n    \"default\": {\n        \"BACKEND\": \"django.core.mail.backends.console.EmailBackend\",\n    },\n}\n",
+        )
+        .unwrap();
         patch_django_email_settings(d.path(), &req).unwrap();
         let t = fs::read_to_string(dir.join("base.py")).unwrap();
         assert!(t.contains("AlphaRust-MAILERS"), "{t}");
         assert!(t.contains("\"host\": os.environ.get(\"EMAIL_HOST\""));
         assert!(!t.contains("EMAIL_HOST = os.environ.get"));
-        let len = t.len();
+        let dev = fs::read_to_string(dir.join("dev.py")).unwrap();
+        assert!(dev.contains("AlphaRust-MAILERS-DEV"), "{dev}");
+        assert!(dev.contains("os.environ.get(\"EMAIL_HOST\")"), "{dev}");
+        let base_len = t.len();
+        let dev_len = dev.len();
         patch_django_email_settings(d.path(), &req).unwrap();
-        assert_eq!(fs::read_to_string(dir.join("base.py")).unwrap().len(), len);
+        assert_eq!(
+            fs::read_to_string(dir.join("base.py")).unwrap().len(),
+            base_len
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("dev.py")).unwrap().len(),
+            dev_len
+        );
     }
 
     #[test]
