@@ -30,11 +30,16 @@ def mailpit_verify_link(email, timeout=30):
             mid = msgs[0].get('ID') or msgs[0].get('id')
             with urllib.request.urlopen(f'{MAILPIT}/api/v1/message/{mid}', timeout=5) as r:
                 msg = json.load(r)
-            html = (msg.get('HTML') or '') + '\n' + (msg.get('Text') or '')
-            last = html[:800]
-            m = re.search(r'https?://[^\s"\'<>]+(?:verify-email|/auth/verify)[^\s"\'<>]*', html)
+            html = ((msg.get('HTML') or '') + '\n' + (msg.get('Text') or '')).replace('&amp;', '&')
+            last = html[:2000]
+            links = re.findall(r'https?://[^\s"\'<>]+', html)
+            for u in links:
+                if re.search(r'verify', u, re.I):
+                    return u
+            m = re.search(r'href=["\']([^"\']*verify[^"\']*)["\']', html, re.I)
             if m:
-                return m.group(0).replace('&amp;', '&')
+                return m.group(1)
+
         time.sleep(0.5)
     raise RuntimeError(f'pas d\'e-mail de vérification pour {email} via {MAILPIT} : {last}')
 
