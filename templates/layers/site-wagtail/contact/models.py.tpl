@@ -75,3 +75,24 @@ class ContactPage(AbstractEmailForm):
         context["form"] = self.get_form(page=self, user=request.user)
         context["sent"] = True
         return TemplateResponse(request, self.get_template(request), context)
+@@if smtp@@
+
+    def send_mail(self, form):
+        """Notification de contact : même mise en page que Laravel et Astro (SMTP Django)."""
+        import os
+        from django.conf import settings
+        from django.core.mail import EmailMultiAlternatives
+        from django.utils.translation import get_language
+        from layout.site_mail import contact_notice
+
+        to = (self.to_address or os.environ.get("SMTP_NOTIFY_EMAIL") or getattr(settings, "DEFAULT_FROM_EMAIL", "") or "").strip()
+        if not to:
+            return
+        locale = (get_language() or "fr").split("-")[0]
+        site = getattr(settings, "WAGTAIL_SITE_NAME", None) or "Site"
+        fields = {f.clean_name: str(form.cleaned_data.get(f.clean_name) or "") for f in self.get_form_fields()}
+        payload = contact_notice(locale, site, fields)
+        msg = EmailMultiAlternatives(payload["subject"], payload["text"], getattr(settings, "DEFAULT_FROM_EMAIL", None) or None, [to])
+        msg.attach_alternative(payload["html"], "text/html")
+        msg.send()
+@@end@@

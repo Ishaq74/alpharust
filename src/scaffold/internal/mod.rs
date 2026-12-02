@@ -964,16 +964,17 @@ pub fn patch_smtp_env(target: &Path, req: &Request) -> Result<String> {
     for file in [".env", ".env.example"] {
         let path = target.join(file);
         if !path.is_file() {
-            // Wagtail : seul .env.example peut exister au départ
-            if file == ".env.example" {
-                fs::write(&path, format!("{block}\n"))?;
-                touched += 1;
-            }
+            // Wagtail n'écrit pas de `.env` tout seul : on crée les deux fichiers.
+            fs::write(&path, format!("{block}\n"))?;
+            touched += 1;
             continue;
         }
         let text = upsert_env_block(&fs::read_to_string(&path)?, &block);
         fs::write(&path, text)?;
         touched += 1;
+    }
+    if matches!(kind, super::smtp::EnvKind::Django) {
+        patch_django_email_settings(target, req)?;
     }
     Ok(format!(
         "{touched} fichier(s) .env : SMTP {} {}:{}",
@@ -982,6 +983,62 @@ pub fn patch_smtp_env(target: &Path, req: &Request) -> Result<String> {
         resolved.port
     ))
 }
+
+/// Branche `EMAIL_*` et charge le `.env` dans `settings/base.py` (https://docs.djangoproject.com/en/stable/topics/email/).
+fn patch_django_email_settings(target: &Path, req: &Request) -> Result<()> {
+    let pkg = Vars::new(&req.name)?.pkg;
+    let path = target.join(format!("{pkg}/settings/base.py"));
+    if !path.is_file() {
+        return Ok(());
+    }
+    let mut text = fs::read_to_string(&path)?;
+    if text.contains("def _load_dotenv(") {
+        return Ok(());
+    }
+    if !text.contains("import os") {
+        text = format!("import os\n{text}");
+    }
+    if !text.contains("import sys") {
+        text = text.replacen("import os\n", "import os\nimport sys\n", 1);
+        if !text.contains("import sys") {
+            text = format!("import sys\n{text}");
+        }
+    }
+    text.push_str(DJANGO_EMAIL_SETTINGS);
+    fs::write(&path, text)?;
+    Ok(())
+}
+
+const DJANGO_EMAIL_SETTINGS: &str = r##"
+# Courrier : valeurs lues dans `.env` (https://docs.djangoproject.com/en/stable/topics/email/).
+def _load_dotenv(path):
+    try:
+        raw_env = path.read_text(encoding="utf-8")
+    except OSError:
+        return
+    for raw in raw_env.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip("'").strip('"')
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+_load_dotenv(BASE_DIR / ".env")
+
+EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "25"))
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "False") == "True"
+EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL", "False") == "True"
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "webmaster@localhost")
+SERVER_EMAIL = os.environ.get("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
+if "test" in sys.argv:
+    EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+"##;
 
 pub fn patch_laravel_env(target: &Path, db: Database, name: &str) -> Result<String> {
     let pkg = Vars::new(name)?.pkg;
