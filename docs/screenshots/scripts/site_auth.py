@@ -4,11 +4,41 @@ connexion en anglais et en arabe (RTL), erreur en espagnol — dans un vrai navi
 Usage : python site_auth.py <dossier-de-sortie>   (mêmes serveurs que site_parity.py)
 Écrit <sortie>/auth-<combo>-<étape>.png et site-auth.json ; code de sortie 1 au premier écart.
 """
-import asyncio, json, os, sys, time
+import asyncio, json, os, re, sys, time, urllib.parse, urllib.request
 from playwright.async_api import async_playwright
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from site_parity import STACKS  # noqa: E402
+
+MAILPIT = os.environ.get('MAILPIT_URL', 'http://127.0.0.1:8025')
+
+
+def mailpit_verify_link(email, timeout=30):
+    """Attend le message de vérification dans Mailpit et en extrait le lien (API v1 officielle)."""
+    deadline = time.time() + timeout
+    query = urllib.parse.quote(f'to:{email}')
+    last = ''
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f'{MAILPIT}/api/v1/search?query={query}', timeout=5) as r:
+                data = json.load(r)
+        except OSError:
+            time.sleep(0.5)
+            continue
+        msgs = data.get('messages') or []
+        if msgs:
+            mid = msgs[0].get('ID') or msgs[0].get('id')
+            with urllib.request.urlopen(f'{MAILPIT}/api/v1/message/{mid}', timeout=5) as r:
+                msg = json.load(r)
+            html = (msg.get('HTML') or '') + '\n' + (msg.get('Text') or '')
+            last = html[:800]
+            m = re.search(r'https?://[^\s"\'<>]+(?:verify-email|/auth/verify)[^\s"\'<>]*', html)
+            if m:
+                return m.group(0).replace('&amp;', '&')
+        time.sleep(0.5)
+    raise RuntimeError(f'pas d\'e-mail de vérification pour {email} via {MAILPIT} : {last}')
+
+
 
 
 async def run(stack, browser, out, stamp):
@@ -37,7 +67,12 @@ async def run(stack, browser, out, stamp):
     await page.screenshot(path=f'{out}/auth-{key}-sign-in.png', full_page=True)
     await page.click('.site-auth__alt a')
     await submit({'name': 'Ada Lovelace', 'email': email, 'password': 'motdepasse'})
-    check('inscription -> /auth/dashboard', page.url.rstrip('/').endswith('/auth/dashboard'), page.url)
+    check('inscription -> /auth/verify', '/auth/verify' in page.url, page.url)
+    link = await asyncio.to_thread(mailpit_verify_link, email)
+    check('e-mail de vérification reçu', bool(link), link)
+    await page.goto(link)
+    await page.goto(base + '/auth/dashboard')
+    check('lien de vérification -> /auth/dashboard', page.url.rstrip('/').endswith('/auth/dashboard'), page.url)
     body = await page.inner_text('main')
     check('Mon compte : nom et e-mail', 'Ada Lovelace' in body and email in body, body[:120])
     check('header: Mon compte', await account_label() == 'Mon compte', await account_label())
