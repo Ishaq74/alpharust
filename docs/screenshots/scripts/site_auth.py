@@ -129,7 +129,11 @@ async def main(out):
     os.makedirs(out, exist_ok=True)
     stamp = str(int(time.time()))
     async with async_playwright() as p:
-        browser = await p.chromium.launch(executable_path=os.environ.get('CHROME', '/usr/bin/google-chrome'), args=['--no-sandbox'])
+        chrome = os.environ.get('CHROME', '/usr/bin/google-chrome')
+        launch = {'args': ['--no-sandbox']}
+        if chrome and os.path.exists(chrome):
+            launch['executable_path'] = chrome
+        browser = await p.chromium.launch(**launch)
         results = dict([await run(s, browser, out, stamp) for s in STACKS])
         await browser.close()
     json.dump(results, open(f'{out}/site-auth.json', 'w'), ensure_ascii=False, indent=1)
