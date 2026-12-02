@@ -33,6 +33,9 @@
                 {% endif %}
                 <form class="site-form" method="post" action="{{ page.action }}">
                     {% csrf_token %}
+                    {% if page.token %}
+                        <input type="hidden" name="token" value="{{ page.token }}">
+                    {% endif %}
                     <input type="hidden" name="locale" value="{{ site.locale }}">
                     {% for field in page.fields %}
                         <div class="site-field">
