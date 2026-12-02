@@ -491,6 +491,10 @@ async fn unknown_job_is_404() {
         get("/api/jobs/nope/events").await.status,
         StatusCode::NOT_FOUND
     );
+    assert_eq!(
+        get("/api/jobs/nope/zip").await.status,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]

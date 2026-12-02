@@ -8,6 +8,8 @@
 //!   le lint n'accepte que des chemins sous le dossier courant ou sous `sites/`.
 //! * Le client n'insère jamais de texte non échappé dans le DOM (`textContent` / helper `h()`).
 
+mod export;
+
 use crate::engine::{self, composer};
 use crate::parser::Rule;
 use crate::profiles::Profile;
@@ -566,6 +568,42 @@ async fn api_job(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Re
     }
 }
 
+/// Téléchargement ZIP du projet généré (sans `node_modules`, `vendor`, `.venv`, bases ni secrets `.env`).
+async fn api_job_zip(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
+    let Some(job) = st.jobs.get(&id) else {
+        return error(StatusCode::NOT_FOUND, "job introuvable");
+    };
+    if job.status() != JobStatus::Succeeded {
+        return error(
+            StatusCode::CONFLICT,
+            "le projet n'est téléchargeable qu'après une génération réussie",
+        );
+    }
+    let root = PathBuf::from(&job.target);
+    if !root.is_dir() {
+        return error(StatusCode::NOT_FOUND, "dossier du projet introuvable");
+    }
+    let name = job.name.clone();
+    let download_name = name.clone();
+    let packed = tokio::task::spawn_blocking(move || export::project_zip_bytes(&root, &name)).await;
+    match packed {
+        Ok(Ok((bytes, _n))) => {
+            let file = format!("{}.zip", download_name.replace(char::is_whitespace, "-"));
+            let mut res = axum::body::Body::from(bytes).into_response();
+            res.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/zip"),
+            );
+            if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{file}\"")) {
+                res.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+            }
+            res
+        }
+        Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")),
+    }
+}
+
 async fn api_job_cancel(
     State(st): State<AppState>,
     headers: HeaderMap,
@@ -910,6 +948,7 @@ pub fn router(port: u16) -> Router {
         .route("/api/jobs/{id}", get(api_job))
         .route("/api/jobs/{id}/cancel", post(api_job_cancel))
         .route("/api/jobs/{id}/events", get(api_job_events))
+        .route("/api/jobs/{id}/zip", get(api_job_zip))
         .route("/api/projects", get(api_projects))
         .route("/api/projects/{name}/tasks/{task}", post(api_project_task))
         .route("/api/theme/check", post(api_theme_check))
