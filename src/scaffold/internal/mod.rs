@@ -972,12 +972,61 @@ pub fn patch_smtp_env(target: &Path, req: &Request) -> Result<String> {
     if matches!(kind, super::smtp::EnvKind::Django) {
         patch_django_email_settings(target, req)?;
     }
+    let mut extra = String::new();
+    if matches!(kind, super::smtp::EnvKind::Laravel) {
+        extra = patch_laravel_must_verify_email(target)?;
+    }
     Ok(format!(
-        "{touched} fichier(s) .env : SMTP {} {}:{}",
+        "{touched} fichier(s) .env : SMTP {} {}:{}{extra}",
         resolved.preset.id(),
         resolved.host,
         resolved.port
     ))
+}
+
+/// Le squelette officiel `laravel/laravel` laisse `MustVerifyEmail` commenté.
+/// Sans l'interface, Fortify inscrit l'utilisateur mais l'écouteur
+/// `SendEmailVerificationNotification` n'envoie pas `VerifyEmail`
+/// (https://laravel.com/docs/verification#model-preparation).
+fn patch_laravel_must_verify_email(target: &Path) -> Result<String> {
+    let path = target.join("app/Models/User.php");
+    if !path.is_file() {
+        return Ok(String::new());
+    }
+    let mut text = fs::read_to_string(&path)?;
+    if text.contains("implements MustVerifyEmail") {
+        return Ok(String::new());
+    }
+    if text.contains("// use Illuminate\\Contracts\\Auth\\MustVerifyEmail;") {
+        text = text.replace(
+            "// use Illuminate\\Contracts\\Auth\\MustVerifyEmail;",
+            "use Illuminate\\Contracts\\Auth\\MustVerifyEmail;",
+        );
+    } else if !text.contains("use Illuminate\\Contracts\\Auth\\MustVerifyEmail;") {
+        if let Some(idx) = text.find("\nuse ") {
+            text.insert_str(
+                idx + 1,
+                "use Illuminate\\Contracts\\Auth\\MustVerifyEmail;\n",
+            );
+        }
+    }
+    const HEAD: &str = "class User extends Authenticatable";
+    if let Some(at) = text.find(HEAD) {
+        let after = at + HEAD.len();
+        let rest = text[after..].trim_start();
+        if rest.starts_with("implements") {
+            if !rest.contains("MustVerifyEmail") {
+                if let Some(impl_at) = text[after..].find("implements ") {
+                    let ins = after + impl_at + "implements ".len();
+                    text.insert_str(ins, "MustVerifyEmail, ");
+                }
+            }
+        } else {
+            text.insert_str(after, " implements MustVerifyEmail");
+        }
+    }
+    fs::write(&path, text)?;
+    Ok(" ; modèle User : MustVerifyEmail".into())
 }
 
 /// Branche `EMAIL_*` et charge le `.env` dans `settings/base.py` (https://docs.djangoproject.com/en/stable/topics/email/).
@@ -1581,6 +1630,27 @@ mod tests {
         patch_laravel_routes(d.path()).unwrap();
         let w = fs::read_to_string(d.path().join("routes/web.php")).unwrap();
         assert_eq!(w.matches("pages.php").count(), 1);
+    }
+
+    #[test]
+    fn laravel_user_gets_must_verify_email() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("app/Models");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("User.php"),
+            "<?php\n\nnamespace App\\Models;\n\n// use Illuminate\\Contracts\\Auth\\MustVerifyEmail;\nuse Illuminate\\Foundation\\Auth\\User as Authenticatable;\n\nclass User extends Authenticatable\n{\n}\n",
+        )
+        .unwrap();
+        let msg = patch_laravel_must_verify_email(d.path()).unwrap();
+        assert!(msg.contains("MustVerifyEmail"), "{msg}");
+        let t = fs::read_to_string(dir.join("User.php")).unwrap();
+        assert!(t.contains("use Illuminate\\Contracts\\Auth\\MustVerifyEmail;"));
+        assert!(!t.contains("// use Illuminate\\Contracts\\Auth\\MustVerifyEmail;"));
+        assert!(t.contains("class User extends Authenticatable implements MustVerifyEmail"));
+        assert!(patch_laravel_must_verify_email(d.path())
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

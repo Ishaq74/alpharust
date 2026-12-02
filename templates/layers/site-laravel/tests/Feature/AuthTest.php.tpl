@@ -50,6 +50,7 @@ class AuthTest extends TestCase
         $this->assertFalse($user->hasVerifiedEmail());
         \Illuminate\Support\Facades\Notification::assertSentTo($user, \Illuminate\Auth\Notifications\VerifyEmail::class);
         $user->markEmailAsVerified();
+        $this->actingAs($user->fresh());
 @@else@@
         $this->post('/auth/sign-up', ['name' => 'Ada', 'email' => 'ada@example.com', 'password' => 'motdepasse', 'locale' => 'fr'])
             ->assertRedirect('/auth/dashboard');
