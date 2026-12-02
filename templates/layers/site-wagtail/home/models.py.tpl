@@ -35,5 +35,25 @@ class HomePage(Page):
     @path("auth/dashboard/")
     def account(self, request):
         return auth.account(request)
+
+    @path("auth/forgot/")
+    def forgot(self, request):
+        return auth.forgot(request)
+
+    @path("auth/reset/")
+    def reset(self, request):
+        return auth.reset(request)
+
+    @path("auth/reset/<uidb64>/<token>/")
+    def reset_confirm(self, request, uidb64, token):
+        return auth.reset(request, uidb64=uidb64, token=token)
+
+    @path("auth/verify/")
+    def verify(self, request):
+        return auth.verify(request)
+
+    @path("auth/verify/<uidb64>/<token>/")
+    def verify_confirm(self, request, uidb64, token):
+        return auth.verify(request, uidb64=uidb64, token=token)
 @@end@@
     # une page d’accueil par langue (racine du site et ses traductions)

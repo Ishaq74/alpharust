@@ -377,9 +377,11 @@ const GEN_DEFAULT = () => ({
     ui: 'none', database: 'none', db_url: '', auth: false, auth_plugins: [], i18n: [], langs: ['fr', 'en'],
     theme_on: false, theme: { primary: '#4f46e5', secondary: '#7c3aed', accent: '#ec4899' }, css_variants: [], docker: false, ci: false,
   },
-  laravel: { starter: 'none', dark: false, pest: false, database: 'sqlite', frontend: false, ui: false, starwind: false, auth: false, langs: ['fr', 'en'] },
-  wagtail: { packages: '', migrate: true, ui: false, starwind: false, auth: false, langs: ['fr', 'en'] },
+  laravel: { starter: 'none', dark: false, pest: false, database: 'sqlite', frontend: false, ui_mode: 'off', starwind: false, auth: false, langs: ['fr', 'en'] },
+  wagtail: { packages: '', migrate: true, database: 'sqlite', ui_mode: 'off', starwind: false, auth: false, langs: ['fr', 'en'] },
   rust: { kind: 'bin', edition: '', deps: [] },
+  // alpharust-ignore: session-secure, smtp-tls-required
+  smtp: { preset: '', host: '', port: '', user: '', from: '', from_name: '', notify: '', region: '', secure: false },
 });
 const UI_FW = ['react', 'vue', 'svelte'];
 
@@ -389,7 +391,14 @@ function loadGen() {
     const s = JSON.parse(localStorage.getItem(GEN_KEY) || 'null');
     if (s && typeof s === 'object') {
       for (const k of ['framework', 'name', 'install', 'verify', 'git']) if (k in s) d[k] = s[k];
-      for (const k of ['astro', 'laravel', 'wagtail', 'rust']) Object.assign(d[k], s[k] || {});
+      for (const k of ['astro', 'laravel', 'wagtail', 'rust', 'smtp']) Object.assign(d[k], s[k] || {});
+      for (const k of ['laravel', 'wagtail']) {
+        const o = d[k];
+        if (!o.ui_mode) {
+          o.ui_mode = o.ui ? (o.starwind ? 'starwind' : 'css') : 'off';
+        }
+        delete o.ui;
+      }
     }
   } catch {
     /* état invalide ignoré */
@@ -397,8 +406,28 @@ function loadGen() {
   return d;
 }
 
+function smtpPayload(G) {
+  const s = G.smtp || {};
+  if (!s.preset) return {};
+  if (s.preset === 'none') return { smtp: { preset: 'none' } };
+  const smtp = { preset: s.preset };
+  if (s.preset === 'custom' && s.host) smtp.host = s.host;
+  if (s.preset === 'custom' && s.port) smtp.port = Number(s.port);
+  if (s.preset === 'custom' && s.secure) smtp.secure = true;
+  if (s.user) smtp.user = s.user;
+  if (s.from) smtp.from_email = s.from;
+  if (s.from_name) smtp.from_name = s.from_name;
+  if (s.notify) smtp.notify = s.notify;
+  if (s.preset === 'ses' && s.region) smtp.region = s.region;
+  return { smtp };
+}
+
+function siteMode(o) {
+  return o.ui_mode || (o.ui ? (o.starwind ? 'starwind' : 'css') : 'off');
+}
+
 function buildRequest(G) {
-  const base = { name: G.name.trim(), force: G.force, git: G.git, install: G.install, verify: G.verify, framework: G.framework };
+  const base = { name: G.name.trim(), force: G.force, git: G.git, install: G.install, verify: G.verify, framework: G.framework, ...smtpPayload(G) };
   if (G.framework === 'astro') {
     const a = G.astro;
     const platform = a.template === 'alpharust';
@@ -407,7 +436,7 @@ function buildRequest(G) {
       ...base, package_manager: a.package_manager, template: a.template, typescript: a.typescript,
       integrations: G.install ? a.integrations : [], site: a.site.trim() || null, typecheck: a.typecheck,
       ui: withUi,
-      database: platform ? a.database : 'none', db_url: platform && a.database === 'postgres' ? a.db_url.trim() || null : null,
+      database: platform ? a.database : 'none', db_url: platform && ['postgres', 'mysql', 'libsql'].includes(a.database) ? a.db_url.trim() || null : null,
       auth: platform && a.auth, auth_plugins: platform && a.auth ? a.auth_plugins : [],
       // site vitrine : --langs ; la brique i18n éventuelle (préréglage) reprend les mêmes langues
       i18n: platform ? (withUi !== 'none' ? (a.i18n.length && a.langs.length >= 2 ? a.langs : []) : a.i18n) : [],
@@ -418,12 +447,19 @@ function buildRequest(G) {
   }
   if (G.framework === 'laravel') {
     const l = G.laravel;
-    return { ...base, ...l, starwind: l.ui && l.starwind, auth: l.ui && l.auth, langs: l.ui ? l.langs : [] };
+    const mode = siteMode(l);
+    const site = mode !== 'off';
+    return { ...base, starter: l.starter, dark: l.dark, pest: l.pest, database: l.database, frontend: l.frontend,
+      ui: site, kit: mode === 'css' || mode === 'starwind', starwind: mode === 'starwind',
+      auth: site && l.auth, langs: site ? l.langs : [] };
   }
   if (G.framework === 'wagtail') {
     const w = G.wagtail;
-    return { ...base, packages: w.packages.split(/[\s,]+/).filter(Boolean), migrate: w.migrate, ui: w.ui,
-      starwind: w.ui && w.starwind, auth: w.ui && w.auth, langs: w.ui ? w.langs : [] };
+    const mode = siteMode(w);
+    const site = mode !== 'off';
+    return { ...base, packages: w.packages.split(/[\s,]+/).filter(Boolean), migrate: w.migrate, database: w.database,
+      ui: site, kit: mode === 'css' || mode === 'starwind', starwind: mode === 'starwind',
+      auth: site && w.auth, langs: site ? w.langs : [] };
   }
   return { ...base, kind: G.rust.kind, edition: G.rust.edition || null, deps: G.rust.deps };
 }
@@ -461,7 +497,7 @@ function cliFor(G) {
       if (a.theme_on) add('--theme-primary', a.theme.primary, '--theme-secondary', a.theme.secondary, '--theme-accent', a.theme.accent);
       if (a.ui === 'concordia' && a.css_variants.length) add('--css-variant', a.css_variants.join(','));
       if (a.database !== 'none') add('--db', a.database);
-      if (a.database === 'postgres' && a.db_url.trim()) add('--db-url', shellQuote(a.db_url.trim()));
+      if (['postgres', 'mysql', 'libsql'].includes(a.database) && a.db_url.trim()) add('--db-url', shellQuote(a.db_url.trim()));
       if (a.auth) add('--auth');
       if (a.auth && a.auth_plugins.length) add('--auth-plugin', a.auth_plugins.join(','));
       if (a.ui !== 'none' && langsArg(a.langs)) add('--langs', langsArg(a.langs));
@@ -476,21 +512,35 @@ function cliFor(G) {
     if (l.pest) add('--pest');
     if (l.database !== 'sqlite') add('--db', l.database);
     if (l.frontend) add('--frontend');
-    if (l.ui) add('--ui', l.starwind ? 'starwind' : 'css');
-    if (l.ui && l.auth) add('--auth');
-    if (l.ui && langsArg(l.langs)) add('--langs', langsArg(l.langs));
+    if (siteMode(l) !== 'off') add('--ui', siteMode(l));
+    if (siteMode(l) !== 'off' && l.auth) add('--auth');
+    if (siteMode(l) !== 'off' && langsArg(l.langs)) add('--langs', langsArg(l.langs));
   } else if (G.framework === 'wagtail') {
     const pk = G.wagtail.packages.split(/[\s,]+/).filter(Boolean);
     if (pk.length) add('--package', shellQuote(pk.join(',')));
+    if (G.wagtail.database && G.wagtail.database !== 'sqlite') add('--db', G.wagtail.database);
     if (!G.wagtail.migrate) add('--no-migrate');
-    if (G.wagtail.ui) add('--ui', G.wagtail.starwind ? 'starwind' : 'css');
-    if (G.wagtail.ui && G.wagtail.auth) add('--auth');
-    if (G.wagtail.ui && langsArg(G.wagtail.langs)) add('--langs', langsArg(G.wagtail.langs));
+    if (siteMode(G.wagtail) !== 'off') add('--ui', siteMode(G.wagtail));
+    if (siteMode(G.wagtail) !== 'off' && G.wagtail.auth) add('--auth');
+    if (siteMode(G.wagtail) !== 'off' && langsArg(G.wagtail.langs)) add('--langs', langsArg(G.wagtail.langs));
   } else {
     const r = G.rust;
     if (r.kind !== 'bin') add('--kind', r.kind);
     if (r.edition) add('--edition', r.edition);
     if (r.deps.length) add('--dep', r.deps.join(','));
+  }
+  const sp = G.smtp && G.smtp.preset;
+  if (sp === 'none') add('--smtp', 'none');
+  else if (sp) {
+    add('--smtp', sp);
+    if (sp === 'custom' && G.smtp.host) add('--smtp-host', G.smtp.host);
+    if (sp === 'custom' && G.smtp.port) add('--smtp-port', String(G.smtp.port));
+    if (sp === 'custom' && G.smtp.secure) add('--smtp-secure');
+    if (G.smtp.user) add('--smtp-user', G.smtp.user);
+    if (G.smtp.from) add('--smtp-from', G.smtp.from);
+    if (G.smtp.from_name) add('--smtp-from-name', shellQuote(G.smtp.from_name));
+    if (G.smtp.notify) add('--smtp-notify', G.smtp.notify);
+    if (sp === 'ses' && G.smtp.region) add('--smtp-region', G.smtp.region);
   }
   return args.join(' ');
 }
@@ -607,7 +657,7 @@ async function viewGenerate(main, route) {
         ),
       ),
       h('div', { class: 'card-head' }, h('h2', {}, `2. Options ${fw.label}`)),
-      h('div', { class: 'card-body' }, frameworkOptions(G, o, change)),
+      h('div', { class: 'card-body' }, frameworkOptions(G, o, change), G.framework === 'rust' ? null : smtpOptions(G, o, change)),
       h('div', { class: 'card-head' }, h('h2', {}, '3. Exécution')),
       h(
         'div',
@@ -772,11 +822,12 @@ function platformOptions(G, o, change) {
         a.database = v;
         if (v === 'none') { a.auth = false; a.auth_plugins = []; }
       }, { rebuild: true }), 'dbx'),
-      a.database === 'postgres' ? h('div', { class: 'field' },
-        h('label', { for: 'f-dburl' }, 'URL PostgreSQL de développement (optionnelle)'),
-        h('input', { id: 'f-dburl', type: 'text', value: a.db_url, placeholder: 'postgresql://…:5432/ma_base', autocomplete: 'off', spellcheck: 'false', oninput: (e) => change(() => (a.db_url = e.target.value)) }),
-        h('p', { class: 'hint' }, 'Si renseignée, les migrations sont appliquées ; la base `<nom>_test` sert aux tests. Les identifiants sont masqués dans le manifeste.')) : null,
-      a.database === 'sqlite' ? h('p', { class: 'hint' }, 'Fichier ', h('code', {}, 'data/<nom>.db'), ' ; migrations générées par drizzle-kit et appliquées.') : null),
+      ['postgres', 'mysql', 'libsql'].includes(a.database) ? h('div', { class: 'field' },
+        h('label', { for: 'f-dburl' }, a.database === 'libsql' ? 'URL libSQL / Turso de développement (optionnelle)' : a.database === 'mysql' ? 'URL MySQL de développement (optionnelle)' : 'URL PostgreSQL de développement (optionnelle)'),
+        h('input', { id: 'f-dburl', type: 'text', value: a.db_url, placeholder: a.database === 'mysql' ? 'mysql://root@localhost:3306/ma_base' : a.database === 'libsql' ? 'libsql://… ou file:./data/ma_base.db' : 'postgresql://…:5432/ma_base', autocomplete: 'off', spellcheck: 'false', oninput: (e) => change(() => (a.db_url = e.target.value)) }),
+        h('p', { class: 'hint' }, 'Si renseignée, les migrations sont appliquées. Les identifiants sont masqués dans le manifeste.')) : null,
+      a.database === 'sqlite' ? h('p', { class: 'hint' }, 'Fichier ', h('code', {}, 'data/<nom>.db'), ' ; migrations générées par drizzle-kit et appliquées.') : null,
+      a.database === 'libsql' ? h('p', { class: 'hint' }, 'Fichier local ', h('code', {}, 'file:./data/<nom>.db'), ' ou base Turso. Jeton : ', h('code', {}, 'TURSO_AUTH_TOKEN'), ' dans ', h('code', {}, '.env'), '.') : null),
     h('fieldset', { disabled: blocked }, h('legend', {}, 'Authentification (Better Auth)'),
       checkbox('Comptes utilisateurs', 'Inscription, connexion, session, journal d’audit — schéma généré par `auth generate`', a.auth, (v) => change(() => {
         a.auth = v;
@@ -846,6 +897,34 @@ function themePanel(a, change) {
   return h('div', { class: 'theme-panel' }, h('div', { class: 'color-row' }, input('primary', 'Primaire'), input('secondary', 'Secondaire'), input('accent', 'Accent')), out);
 }
 
+function smtpOptions(G, o, change) {
+  const presets = [{ id: '', label: 'Automatique (Mailpit dès qu’il y a des comptes ou un contact)' }].concat(o.smtp || [
+    { id: 'mailpit', label: 'Mailpit (développement, port 1025)' },
+    { id: 'gmail', label: 'Gmail' },
+    { id: 'brevo', label: 'Brevo' },
+    { id: 'mailgun', label: 'Mailgun' },
+    { id: 'ses', label: 'Amazon SES' },
+    { id: 'resend', label: 'Resend SMTP' },
+    { id: 'ovh', label: 'OVH' },
+    { id: 'custom', label: 'SMTP personnalisé' },
+    { id: 'none', label: 'Aucun (pas d’envoi)' },
+  ]);
+  const s = G.smtp;
+  return h('fieldset', {}, h('legend', {}, 'Courrier SMTP'),
+    radioGroup('smtp', s.preset || '', presets, (v) => change(() => (s.preset = v), { rebuild: true }), 'smtp'),
+    h('p', { class: 'hint' }, 'Un seul jeu de variables (hôte, port, TLS, identifiant) pour Astro, Laravel et Wagtail. Le mot de passe se renseigne dans ', h('code', {}, '.env'), ' — jamais dans la ligne de commande.'),
+    s.preset === 'custom' ? h('div', { class: 'stack' },
+      h('div', { class: 'field' }, h('label', { for: 'f-smtph' }, 'Hôte SMTP'), h('input', { id: 'f-smtph', type: 'text', value: s.host, autocomplete: 'off', oninput: (e) => change(() => (s.host = e.target.value)) })),
+      h('div', { class: 'field' }, h('label', { for: 'f-smtpp' }, 'Port'), h('input', { id: 'f-smtpp', type: 'number', value: s.port, placeholder: '587', oninput: (e) => change(() => (s.port = e.target.value)) })),
+      checkbox('TLS implicite (port 465)', 'Sinon STARTTLS sur 587', s.secure, (v) => change(() => (s.secure = v)), { key: 'smtpsec' }),
+    ) : null,
+    s.preset && s.preset !== 'none' && s.preset !== 'mailpit' ? h('div', { class: 'stack' },
+      h('div', { class: 'field' }, h('label', { for: 'f-smtpu' }, 'Utilisateur SMTP'), h('input', { id: 'f-smtpu', type: 'text', value: s.user, autocomplete: 'off', oninput: (e) => change(() => (s.user = e.target.value)) })),
+      h('div', { class: 'field' }, h('label', { for: 'f-smtpf' }, 'Expéditeur (From)'), h('input', { id: 'f-smtpf', type: 'email', value: s.from, autocomplete: 'off', oninput: (e) => change(() => (s.from = e.target.value)) })),
+      s.preset === 'ses' ? h('div', { class: 'field' }, h('label', { for: 'f-smtpr' }, 'Région SES'), h('input', { id: 'f-smtpr', type: 'text', value: s.region, placeholder: 'eu-west-1', oninput: (e) => change(() => (s.region = e.target.value)) })) : null,
+    ) : null);
+}
+
 function frameworkOptions(G, o, change) {
   if (G.framework === 'astro') {
     const a = G.astro;
@@ -903,16 +982,15 @@ function frameworkOptions(G, o, change) {
           if (s.id === 'breeze-api') l.dark = false;
         }, { rebuild: true }) }), h('span', {}, s.label))))),
       h('fieldset', {}, h('legend', {}, 'Base de données'), radioGroup('db', l.database, o.database, (v) => change(() => (l.database = v)), 'db'),
-        h('p', { class: 'hint' }, l.database === 'sqlite' ? 'SQLite : migrations et données d’exemple exécutées pendant la génération.' : 'La base doit exister : migrations non exécutées.')),
+        h('p', { class: 'hint' }, l.database === 'sqlite' ? 'SQLite : migrations et données d’exemple exécutées pendant la génération.' : l.database === 'sqlsrv' ? 'SQL Server : extension PHP pdo_sqlsrv requise ; la base doit exister.' : 'La base doit exister : migrations non exécutées. Mot de passe à renseigner dans .env.')),
+      hasKit ? null : h('fieldset', {}, h('legend', {}, 'Site vitrine'), radioGroup('lui', siteMode(l), o.ui, (v) => change(() => { l.ui_mode = v; if (v === 'off') l.auth = false; }, { rebuild: true }), 'lui')),
       h('div', { class: 'options' },
         checkbox('Mode sombre (Breeze)', null, l.dark, (v) => change(() => (l.dark = v)), { key: 'dark', disabled: !hasKit || l.starter === 'breeze-api' }),
         checkbox('Pest au lieu de PHPUnit', 'Kit Breeze uniquement', l.pest, (v) => change(() => (l.pest = v)), { key: 'pest', disabled: !hasKit }),
         checkbox('Compiler le front (npm)', 'npm install && npm run build même sans kit', l.frontend, (v) => change(() => (l.frontend = v)), { key: 'frontend' }),
-        checkbox('Site vitrine et catalogue de composants', 'Composants Blade <x-ds.*>, Vite + Tailwind v4, page /components, site multilingue — squelette sans Breeze', l.ui, (v) => change(() => (l.ui = v), { rebuild: true }), { key: 'ui', disabled: hasKit }),
-        l.ui ? checkbox('Kit Tailwind + Starwind', 'Sinon design kit CSS pur (même rendu)', l.starwind, (v) => change(() => (l.starwind = v)), { key: 'lsw' }) : null,
-        l.ui ? checkbox('Comptes du site (Fortify)', 'Connexion, inscription, Mon compte', l.auth, (v) => change(() => (l.auth = v)), { key: 'lauth' }) : null,
+        siteMode(l) !== 'off' ? checkbox('Comptes du site (Fortify)', 'Connexion, inscription, Mon compte', l.auth, (v) => change(() => (l.auth = v)), { key: 'lauth' }) : null,
       ),
-      l.ui ? siteLangs(o, l.langs, (v) => change(() => (l.langs = v), { rebuild: true }), 'llang') : null,
+      siteMode(l) !== 'off' ? siteLangs(o, l.langs, (v) => change(() => (l.langs = v), { rebuild: true }), 'llang') : null,
     );
   }
   if (G.framework === 'wagtail') {
@@ -924,11 +1002,12 @@ function frameworkOptions(G, o, change) {
         h('label', { for: 'f-pkgs' }, 'Paquets pip supplémentaires'),
         h('input', { id: 'f-pkgs', type: 'text', value: w.packages, placeholder: 'django-debug-toolbar, psycopg[binary]', autocomplete: 'off', spellcheck: 'false', oninput: (e) => change(() => (w.packages = e.target.value)) }),
         h('p', { class: 'hint' }, 'Séparés par des espaces ou virgules ; ajoutés à requirements.txt. Un venv Python est toujours créé (.venv).')),
-      checkbox('Exécuter les migrations', 'manage.py migrate (SQLite)', w.migrate, (v) => change(() => (w.migrate = v)), { key: 'migrate' }),
-      checkbox('Site vitrine et catalogue de composants', 'Application ds : balises {% ds_* %}, fichiers statiques, page /components/, site multilingue', w.ui, (v) => change(() => (w.ui = v), { rebuild: true }), { key: 'ui' }),
-      w.ui ? checkbox('Kit Tailwind + Starwind', 'Sinon design kit CSS pur (même rendu)', w.starwind, (v) => change(() => (w.starwind = v)), { key: 'wsw' }) : null,
-      w.ui ? checkbox('Comptes du site (auth Django)', 'Connexion, inscription, Mon compte', w.auth, (v) => change(() => (w.auth = v)), { key: 'wauth' }) : null,
-      w.ui ? siteLangs(o, w.langs, (v) => change(() => (w.langs = v), { rebuild: true }), 'wlang') : null,
+      h('fieldset', {}, h('legend', {}, 'Base de données'), radioGroup('wdb', w.database || 'sqlite', o.database || [{ id: 'sqlite', label: 'SQLite' }, { id: 'postgres', label: 'PostgreSQL' }, { id: 'mysql', label: 'MySQL' }], (v) => change(() => (w.database = v), { rebuild: true }), 'wdb'),
+        h('p', { class: 'hint' }, (w.database || 'sqlite') === 'sqlite' ? 'SQLite : fichier db.sqlite3, migrations pendant la génération.' : 'Pilote officiel installé (psycopg ou mysqlclient). La base doit exister ; mot de passe dans .env. Oracle n’est pas proposé (client trop lourd).')),
+      checkbox('Exécuter les migrations', 'manage.py migrate', w.migrate, (v) => change(() => (w.migrate = v)), { key: 'migrate' }),
+      h('fieldset', {}, h('legend', {}, 'Site vitrine'), radioGroup('wui', siteMode(w), o.ui, (v) => change(() => { w.ui_mode = v; if (v === 'off') w.auth = false; }, { rebuild: true }), 'wui')),
+      siteMode(w) !== 'off' ? checkbox('Comptes du site (auth Django)', 'Connexion, inscription, Mon compte', w.auth, (v) => change(() => (w.auth = v)), { key: 'wauth' }) : null,
+      siteMode(w) !== 'off' ? siteLangs(o, w.langs, (v) => change(() => (w.langs = v), { rebuild: true }), 'wlang') : null,
       !G.install ? h('div', { class: 'callout warn' }, 'Wagtail exige l’installation : `wagtail start` a besoin de wagtail dans le venv.') : null,
     );
   }
@@ -1047,7 +1126,7 @@ async function viewJob(main, route) {
           failed.length && !isTask ? h('div', { class: 'callout warn' }, h('strong', {}, `${plural(failed.length, 'étape')} non bloquante${failed.length > 1 ? 's' : ''} en échec`), failed.map((f) => h('div', {}, '• ', f.label, f.note ? h('span', { class: 'muted' }, ' — ', String(f.note).split('\n')[0]) : null))) : h('div', { class: 'callout ok' }, h('strong', {}, 'Toutes les vérifications sont passées'), isTask ? 'La commande s’est terminée avec le code 0.' : 'Installation, types/build/tests et lint AlphaRust.'),
           r.lint ? h('div', { class: 'row' }, h('span', {}, 'Lint AlphaRust :'), h('span', { class: `badge ${r.lint.errors ? 'error' : 'ok'}` }, plural(r.lint.errors, 'erreur')), h('span', { class: `badge ${r.lint.warnings ? 'warning' : 'ok'}` }, plural(r.lint.warnings, 'avertissement')), h('span', { class: 'muted small' }, `${r.lint.files} fichiers · ${r.lint.rules} règles`)) : null,
           isTask ? null : h('div', {}, h('div', { class: 'label' }, 'Pour continuer'), h('pre', {}, h('code', {}, r.next_steps.join('\n')))),
-          h('div', { class: 'row' }, h('a', { class: 'btn primary', href: `#/lint?path=${encodeURIComponent(r.target)}` }, 'Analyser avec AlphaRust'), h('a', { class: 'btn', href: '#/projects' }, 'Voir les projets'), h('a', { class: 'btn', href: isTask ? '#/history' : '#/generate' }, isTask ? 'Historique' : 'Générer un autre projet'),
+          h('div', { class: 'row' }, isTask ? null : h('a', { class: 'btn primary', href: `/api/jobs/${encodeURIComponent(id)}/zip`, download: `${summary.name || 'projet'}.zip` }, 'Télécharger le ZIP'), h('a', { class: 'btn', href: `#/lint?path=${encodeURIComponent(r.target)}` }, 'Analyser avec AlphaRust'), h('a', { class: 'btn', href: '#/projects' }, 'Voir les projets'), h('a', { class: 'btn', href: isTask ? '#/history' : '#/generate' }, isTask ? 'Historique' : 'Générer un autre projet'),
             isTask ? null : h('button', { type: 'button', class: 'btn ghost', onclick: () => copyText(r.next_steps.join('\n')) }, 'Copier les commandes')),
         )));
     }

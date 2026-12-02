@@ -17,11 +17,13 @@ describe.skipIf(!ready)('base de données (@@dialect@@)', () => {
 
   it('insère puis relit une note', async () => {
     const db = getDrizzle();
-    const [created] = await db.insert(note).values({ title: 'Bonjour', body: 'Premier test' }).returning();
-    expect(created?.id).toBeTruthy();
-    const rows = await db.select().from(note).where(eq(note.id, created!.id));
+    // insert().returning() n'existe pas sur le dialecte MySQL officiel de Drizzle.
+    const title = `Bonjour-${Date.now()}`;
+    await db.insert(note).values({ title, body: 'Premier test' });
+    const rows = await db.select().from(note).where(eq(note.title, title));
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.title).toBe('Bonjour');
+    expect(rows[0]?.id).toBeTruthy();
+    expect(rows[0]?.title).toBe(title);
     expect(rows[0]?.createdAt).toBeInstanceOf(Date);
   });
 });

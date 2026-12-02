@@ -336,8 +336,11 @@ AUTH_FORM = [E('section', cls('site-section site-auth'), [E('div', cls('site-con
         C('CardContent', [], [
             If(V('page.error'), [C('Alert', [('variant', 'error'), ('class', 'site-form__notice')], [
                 C('AlertTitle', [], [O(V('page.error'))])])]),
+            If(V('page.notice'), [C('Alert', [('variant', 'success'), ('class', 'site-form__notice')], [
+                C('AlertTitle', [], [O(V('page.notice'))])])]),
             E('form', [('class', 'site-form'), ('method', 'post'), ('action', V('page.action'))], [
                 Csrf(),
+                If(V('page.token'), [E('input', [('type', 'hidden'), ('name', 'token'), ('value', V('page.token'))], void=True)]),
                 E('input', [('type', 'hidden'), ('name', 'locale'), ('value', V('site.locale'))], void=True),
                 For('field', V('page.fields'), [E('div', cls('site-field'), [
                     C('Label', [('for', V('field.id'))], [O(V('field.label'))]),
@@ -345,6 +348,9 @@ AUTH_FORM = [E('section', cls('site-section site-auth'), [E('div', cls('site-con
                                 ('autocomplete', V('field.autocomplete')), ('value', V('field.value')), ('required', True)]),
                 ])]),
                 C('Button', [('type', 'submit'), ('variant', 'primary'), ('class', 'site-block')], [O(V('page.submit'))]),
+                If(V('page.forgot_url'), [E('p', cls('site-auth__forgot'), [
+                    E('a', [('href', V('page.forgot_url'))], [O(V('page.forgot_label'))]),
+                ])]),
             ]),
         ]),
         C('CardFooter', [('class', 'site-auth__alt')], [

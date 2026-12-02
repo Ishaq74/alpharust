@@ -1,6 +1,6 @@
 """Écrit les couches site-astro, site-laravel et site-wagtail à partir de spec.py (appelé par gen_ds.py)."""
 import json, os, shutil
-from . import i18n, write_astro, write_laravel, write_wagtail
+from . import email, i18n, write_astro, write_laravel, write_wagtail
 from .ir import Catalog
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -22,3 +22,4 @@ def write_all(root):
     with open(os.path.join(HERE, 'locales.json'), 'w') as f:
         json.dump(langs, f, ensure_ascii=False, indent=1)
         f.write('\n')
+    email.write_all()

@@ -31,6 +31,24 @@ class SiteServiceProvider extends ServiceProvider
 @@if auth@@
         // Comptes : Fortify (config/fortify.php) traite les POST, le site affiche ses propres pages.
         Fortify::createUsersUsing(CreateNewUser::class);
+@@if smtp@@
+        \Illuminate\Auth\Notifications\VerifyEmail::toMailUsing(function (object $notifiable, string $url) {
+            $mail = \App\Support\SiteMail::verifyEmail(app()->getLocale(), config('app.name'), $notifiable->name ?? $notifiable->email, $url);
+            return (new \Illuminate\Notifications\Messages\MailMessage)
+                ->subject($mail['subject'])
+                ->view('mail.html', $mail);
+        });
+        \Illuminate\Auth\Notifications\ResetPassword::toMailUsing(function (object $notifiable, string $token) {
+            $url = url(route('password.reset', [
+                'token' => $token,
+                'email' => $notifiable->getEmailForPasswordReset(),
+            ], false));
+            $mail = \App\Support\SiteMail::resetPassword(app()->getLocale(), config('app.name'), $notifiable->name ?? $notifiable->email, $url);
+            return (new \Illuminate\Notifications\Messages\MailMessage)
+                ->subject($mail['subject'])
+                ->view('mail.html', $mail);
+        });
+@@end@@
 @@end@@
     }
 @@if auth@@

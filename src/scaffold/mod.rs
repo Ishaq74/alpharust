@@ -15,6 +15,7 @@ pub mod platform;
 pub mod projects;
 pub mod rust;
 pub mod site;
+pub mod smtp;
 pub mod theme;
 pub mod tools;
 pub mod wagtail;
@@ -141,6 +142,9 @@ pub struct Request {
     /// Vérifier le résultat (build, tests, checks) puis lancer le lint AlphaRust.
     #[serde(default = "yes")]
     pub verify: bool,
+    /// Courrier SMTP (préréglage + surcharges). `None` : Mailpit automatique si le site a des comptes ou un contact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smtp: Option<smtp::SmtpConfig>,
     #[serde(flatten)]
     pub options: Options,
 }
@@ -154,6 +158,7 @@ impl Request {
             git: true,
             install: true,
             verify: true,
+            smtp: None,
             options: Options::default_for(framework),
         }
     }
@@ -179,7 +184,36 @@ impl Request {
             }
             _ => {}
         }
+        if r.smtp.is_none() && r.wants_mail() {
+            r.smtp = Some(smtp::SmtpConfig {
+                preset: smtp::SmtpPreset::Mailpit,
+                ..Default::default()
+            });
+        }
         r
+    }
+
+    /// Le site a un formulaire de contact ou des comptes : un relais SMTP (Mailpit par défaut) est utile.
+    pub fn wants_mail(&self) -> bool {
+        match &self.options {
+            Options::Astro(o) => o.auth || o.vitrine(),
+            Options::Laravel(o) => o.auth || o.ui,
+            Options::Wagtail(o) => o.auth || o.ui,
+            Options::Rust(_) => false,
+        }
+    }
+
+    /// Configuration SMTP effective (préréglage choisi, ou Mailpit automatique, ou rien si `--smtp none`).
+    pub fn effective_smtp(&self) -> Option<smtp::SmtpConfig> {
+        match &self.smtp {
+            Some(c) if c.preset == smtp::SmtpPreset::None => None,
+            Some(c) => Some(c.clone()),
+            None if self.wants_mail() => Some(smtp::SmtpConfig {
+                preset: smtp::SmtpPreset::Mailpit,
+                ..Default::default()
+            }),
+            None => None,
+        }
     }
 
     /// Dossier du projet.
@@ -201,6 +235,9 @@ impl Request {
     pub fn validate(&self) -> Result<()> {
         validate_name(&self.name)?;
         validate_name(&self.folder())?;
+        if let Some(c) = &self.smtp {
+            c.validate()?;
+        }
         match &self.options {
             Options::Astro(o) => o.validate(self.install)?,
             Options::Laravel(o) => o.validate()?,
@@ -282,6 +319,10 @@ pub enum Internal {
     /// npm 11.16+ : dépendances autorisées à lancer leurs scripts d'installation (`allowScripts` de package.json).
     NpmAllowScripts(Vec<&'static str>),
     LaravelEnv(laravel::Database),
+    /// Wagtail : `DATABASES` et `.env` selon le moteur Django officiel.
+    WagtailEnv(wagtail::WagtailDb),
+    /// Ajoute le bloc SMTP officiel dans `.env` / `.env.example`.
+    SmtpEnv,
     LaravelRoutes,
     WriteManifest,
     GitInit,

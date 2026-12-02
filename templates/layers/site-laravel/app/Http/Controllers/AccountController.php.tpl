@@ -29,7 +29,15 @@ class AccountController extends Controller
             });
         }
 
-        return view('site.auth', ['page' => SiteData::authPage('sign_in', $error, $request->old())]);
+        $notice = null;
+        if ($request->session()->get('status')) {
+            $notice = trans('site.ui.forgot_sent');
+        }
+        if ($request->query('reset') === '1') {
+            $notice = trans('site.ui.reset_done');
+        }
+
+        return view('site.auth', ['page' => SiteData::authPage('sign_in', $error, $request->old(), $notice)]);
     }
 
     public function signUp(Request $request): View|RedirectResponse
@@ -51,6 +59,47 @@ class AccountController extends Controller
             return redirect(SiteData::href(config('site.auth.routes.sign_in')));
         }
 
+@@if smtp@@
+        if (method_exists($user, 'hasVerifiedEmail') && ! $user->hasVerifiedEmail()) {
+            return redirect(SiteData::href(config('site.auth.routes.verify')));
+        }
+@@end@@
+
         return view('site.account', ['page' => SiteData::accountPage($user)]);
+    }
+
+    public function forgot(Request $request): View|RedirectResponse
+    {
+        if ($request->user()) {
+            return redirect(SiteData::href(config('site.auth.routes.account')));
+        }
+        $notice = $request->session()->get('status') ? trans('site.ui.forgot_sent') : null;
+
+        return view('site.auth', ['page' => SiteData::authPage('forgot', null, $request->old(), $notice)]);
+    }
+
+    public function reset(Request $request, ?string $token = null): View|RedirectResponse
+    {
+        if ($request->user()) {
+            return redirect(SiteData::href(config('site.auth.routes.account')));
+        }
+        $values = $request->old() + ['token' => $token ?? $request->query('token', '')];
+        $bag = $request->session()->get('errors')?->getBag('default');
+        $error = $bag && $bag->any() ? trans('site.ui.err_generic') : null;
+
+        return view('site.auth', ['page' => SiteData::authPage('reset', $error, $values)]);
+    }
+
+    public function verify(Request $request): View|RedirectResponse
+    {
+        $notice = null;
+        if ($request->session()->get('status') || $request->query('sent') === '1') {
+            $notice = trans('site.ui.verify_sent');
+        }
+        if ($request->query('ok') === '1' || ($request->user() && method_exists($request->user(), 'hasVerifiedEmail') && $request->user()->hasVerifiedEmail())) {
+            $notice = trans('site.ui.verify_ok');
+        }
+
+        return view('site.auth', ['page' => SiteData::authPage('verify', null, $request->old(), $notice)]);
     }
 }

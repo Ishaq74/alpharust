@@ -8,7 +8,7 @@ est ensuite **vérifié pour de vrai** (`astro check`, `astro build`, `vitest`, 
 |--------|--------|-------------------------|--------------------|
 | Tailwind + **Starwind UI** | `--ui starwind` | `starwind@latest init --defaults`, puis les **46 composants Starwind d'atomic** (`src/components/atoms`) + effets `wow/` + `lib/starwind` | `astro check` sur ~305 fichiers, build, page `/components` |
 | **Concordia** (CSS pur) | `--ui concordia [--css-variant …] [--theme-*]` | copie fidèle du dépôt `Ishaq74/concordia` (jetons, variantes, **tous** les composants) | `astro check` sur les 80+ composants, pages `/components` (catalogue partagé) et `/concordia` (composants propres) |
-| Base de données | `--db sqlite\|postgres [--db-url …]` | `drizzle-orm` + `drizzle-kit generate` / `migrate` | migrations appliquées, test d'insertion/lecture |
+| Base de données | `--db sqlite\|postgres\|mysql\|libsql [--db-url …]` | `drizzle-orm` + pilote officiel (`better-sqlite3`, `pg`, `mysql2`, `@libsql/client`) + `drizzle-kit generate` / `migrate` | migrations appliquées, test d'insertion/lecture |
 | Authentification | `--auth [--auth-plugin admin,username,organization]` | **Better Auth** ; schéma Drizzle produit par `auth@latest generate` | inscription, connexion, mauvais mot de passe (tests) + parcours navigateur |
 | Langues | `--i18n fr,en,es,ar` | routage i18n natif d'Astro (`prefixDefaultLocale: false`), arabe en RTL | parité des clés de messages (test) |
 | Déploiement | `--docker`, `--ci` | adaptateur `@astrojs/node` (`astro add node`) | Dockerfile, compose, workflow GitHub Actions |

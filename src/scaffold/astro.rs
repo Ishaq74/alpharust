@@ -536,7 +536,7 @@ impl AstroOptions {
         }
         if self.auth && self.database == Db::None {
             bail!(
-                "l'authentification (Better Auth) exige une base de données (--db postgres|sqlite)"
+                "l'authentification (Better Auth) exige une base de données (--db sqlite|postgres|mysql|libsql)"
             );
         }
         if !self.auth_plugins.is_empty() && !self.auth {
@@ -580,15 +580,27 @@ impl AstroOptions {
             }
         }
         if let Some(u) = &self.db_url {
-            if self.database != Db::Postgres {
-                bail!("--db-url ne concerne que PostgreSQL");
-            }
-            let ok_scheme = u.starts_with("postgres://") || u.starts_with("postgresql://");
             let bad = u.chars().any(|c| {
                 c.is_whitespace() || matches!(c, '\'' | '"' | '\\' | '$' | '`' | '#' | '\n')
             });
-            if !ok_scheme || bad {
-                bail!("URL PostgreSQL invalide (attendu : schéma postgresql://, identifiants, hôte, port et base, sans espaces ni guillemets)");
+            let ok = match self.database {
+                Db::Postgres => u.starts_with("postgres://") || u.starts_with("postgresql://"),
+                Db::Mysql => u.starts_with("mysql://") || u.starts_with("mariadb://"),
+                Db::Libsql => {
+                    u.starts_with("libsql://")
+                        || u.starts_with("https://")
+                        || u.starts_with("http://")
+                        || u.starts_with("file:")
+                }
+                Db::Sqlite | Db::None => {
+                    bail!("--db-url s'applique à PostgreSQL, MySQL ou libSQL/Turso")
+                }
+            };
+            if !ok || bad {
+                bail!(
+                    "URL de base de données invalide pour --db {} (sans espaces ni guillemets)",
+                    self.database.id()
+                );
             }
         }
         Ok(())
@@ -602,6 +614,8 @@ impl AstroOptions {
             ("concordia", self.ui == UiKit::Concordia),
             ("db", self.database != Db::None),
             ("postgres", self.database == Db::Postgres),
+            ("mysql", self.database == Db::Mysql),
+            ("libsql", self.database == Db::Libsql),
             ("sqlite", self.database == Db::Sqlite),
             ("auth", self.auth),
             ("audit", self.auth),
@@ -813,13 +827,30 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
         }
         let mut dev: Vec<&str> = vec!["vitest"];
         if o.database != Db::None {
-            dev.extend(["drizzle-kit", o.database.driver_types()]);
+            dev.push("drizzle-kit");
+            if !o.database.driver_types().is_empty() {
+                dev.push(o.database.driver_types());
+            }
         }
         steps.push(Step::run(
             "platform-dev-deps",
             Phase::Install,
             &format!("Installer (dev) {}", dev.join(", ")),
             pm.add_dev(&dev),
+        ));
+    }
+    if req.install && req.effective_smtp().is_some() {
+        steps.push(Step::run(
+            "smtp-deps",
+            Phase::Install,
+            "Installer nodemailer (transport SMTP officiel)",
+            pm.add_dep(&["nodemailer".into()]),
+        ));
+        steps.push(Step::run(
+            "smtp-dev-deps",
+            Phase::Install,
+            "Installer @types/nodemailer",
+            pm.add_dev(&["@types/nodemailer"]),
         ));
     }
 
@@ -987,13 +1018,19 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
                 Step::run(
                     "db-migrate",
                     Phase::Configure,
-                    "Appliquer les migrations sur PostgreSQL (drizzle-kit migrate)",
+                    "Appliquer les migrations (drizzle-kit migrate)",
                     pm.script("db:migrate"),
                 )
                 .soft(),
             );
         }
     }
+    steps.push(Step::internal(
+        "smtp-env",
+        Phase::Configure,
+        "Configurer le courrier SMTP (.env)",
+        Internal::SmtpEnv,
+    ));
     steps.push(Step::internal(
         "manifest",
         Phase::Configure,
@@ -1092,6 +1129,7 @@ mod tests {
                 "scripts",
                 "layer",
                 "design-kit",
+                "smtp-env",
                 "manifest",
                 "check",
                 "build",
@@ -1357,5 +1395,35 @@ mod tests {
             }
             _ => panic!("couche attendue"),
         }
+    }
+
+    #[test]
+    fn mysql_and_libsql_are_template_flags() {
+        let o = AstroOptions {
+            database: Db::Mysql,
+            ..AstroOptions::default()
+        };
+        let f: Vec<_> = o.flags(true);
+        assert_eq!(
+            f.iter().find(|(k, _)| *k == "mysql").map(|(_, v)| *v),
+            Some(true)
+        );
+        assert_eq!(
+            f.iter().find(|(k, _)| *k == "postgres").map(|(_, v)| *v),
+            Some(false)
+        );
+        let o = AstroOptions {
+            database: Db::Libsql,
+            ..AstroOptions::default()
+        };
+        let f: Vec<_> = o.flags(true);
+        assert_eq!(
+            f.iter().find(|(k, _)| *k == "libsql").map(|(_, v)| *v),
+            Some(true)
+        );
+        assert_eq!(
+            f.iter().find(|(k, _)| *k == "mysql").map(|(_, v)| *v),
+            Some(false)
+        );
     }
 }

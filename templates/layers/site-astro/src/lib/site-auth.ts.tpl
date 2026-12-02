@@ -20,11 +20,12 @@ function errorKey(err: unknown, fallback: string): string {
     if (code.includes('PASSWORD_TOO_SHORT')) return 'err_password';
     if (code.includes('INVALID_EMAIL_OR_PASSWORD') || code.includes('INVALID_PASSWORD')) return 'err_credentials';
     if (code.includes('INVALID_EMAIL')) return 'invalid_email';
+    if (code.includes('EMAIL_NOT_VERIFIED')) return 'err_unverified';
   }
   return fallback;
 }
 
-export type AuthResult = { response?: Response; error?: string };
+export type AuthResult = { response?: Response; error?: string; notice?: string };
 
 export async function signIn(astro: AstroGlobal, values: Record<string, string>, next: string): Promise<AuthResult> {
   try {
@@ -42,7 +43,7 @@ export async function signIn(astro: AstroGlobal, values: Record<string, string>,
 export async function signUp(astro: AstroGlobal, values: Record<string, string>, next: string): Promise<AuthResult> {
   try {
     const { headers } = await auth.api.signUpEmail({
-      body: { name: values.name.trim(), email: values.email.trim(), password: values.password },
+      body: { name: values.name.trim(), email: values.email.trim(), password: values.password, callbackURL: next },
       headers: astro.request.headers,
       returnHeaders: true,
     });
@@ -50,6 +51,42 @@ export async function signUp(astro: AstroGlobal, values: Record<string, string>,
   } catch (err) {
     return { error: errorKey(err, 'err_generic') };
   }
+}
+
+export async function requestReset(astro: AstroGlobal, values: Record<string, string>, redirectTo: string): Promise<AuthResult> {
+  try {
+    await auth.api.requestPasswordReset({
+      body: { email: values.email.trim(), redirectTo },
+      headers: astro.request.headers,
+    });
+  } catch {
+    // Même message si le compte n'existe pas (on ne révèle pas l'existence d'une adresse).
+  }
+  return { notice: 'forgot_sent' };
+}
+
+export async function resetPassword(astro: AstroGlobal, values: Record<string, string>, next: string): Promise<AuthResult> {
+  try {
+    await auth.api.resetPassword({
+      body: { newPassword: values.password, token: values.token },
+      headers: astro.request.headers,
+    });
+    return { response: redirect(`${next}?reset=1`) };
+  } catch (err) {
+    return { error: errorKey(err, 'err_generic') };
+  }
+}
+
+export async function resendVerification(astro: AstroGlobal, values: Record<string, string>, callbackURL: string): Promise<AuthResult> {
+  try {
+    await auth.api.sendVerificationEmail({
+      body: { email: values.email.trim(), callbackURL },
+      headers: astro.request.headers,
+    });
+  } catch {
+    // idem : pas de fuite sur l'existence du compte
+  }
+  return { notice: 'verify_sent' };
 }
 
 export async function signOut(astro: AstroGlobal, next: string): Promise<Response> {

@@ -1,6 +1,7 @@
 @@meta when=auth@@
 # Généré par tools/dsgen/vitrine (spec.py) : même site qu’Astro et Laravel.
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.core.management import call_command
 from django.test import TestCase
 
@@ -31,10 +32,27 @@ class AuthTests(TestCase):
         self.assertContains(self.client.get("/es/auth/sign-up/"), "Crear mi cuenta")
 @@end@@
         self.assertRedirects(self.client.get("/auth/dashboard/"), "/auth/sign-in/", fetch_redirect_response=False)
+        self.assertContains(self.client.get("/auth/forgot/"), "Mot de passe oublié")
+        self.assertContains(self.client.get("/auth/verify/"), "Vérifiez votre e-mail")
 
     def test_sign_up_sign_out_and_sign_in(self):
+@@if smtp@@
+        r = self.client.post("/auth/sign-up/", {"name": "Ada", "email": "Ada@example.com", "password": "motdepasse"})
+        self.assertRedirects(r, "/auth/verify/", fetch_redirect_response=False)
+        user = get_user_model().objects.get(email="ada@example.com")
+        self.assertFalse(user.is_active)
+        self.assertEqual(len(mail.outbox), 1)
+        import re
+        match = re.search(r"/auth/verify/([^/]+)/([^/?\s]+)", mail.outbox[0].alternatives[0][0])
+        self.assertIsNotNone(match, mail.outbox[0].alternatives[0][0][:500])
+        r = self.client.get(f"/auth/verify/{match.group(1)}/{match.group(2)}/")
+        self.assertRedirects(r, "/auth/verify/?ok=1", fetch_redirect_response=False)
+        user.refresh_from_db()
+        self.assertTrue(user.is_active)
+@@else@@
         r = self.client.post("/auth/sign-up/", {"name": "Ada", "email": "Ada@example.com", "password": "motdepasse"})
         self.assertRedirects(r, "/auth/dashboard/", fetch_redirect_response=False)
+@@end@@
         self.assertContains(self.client.get("/auth/dashboard/"), "ada@example.com")
 @@if lang_en@@
         self.assertRedirects(self.client.post("/en/auth/dashboard/"), "/en/", fetch_redirect_response=False)

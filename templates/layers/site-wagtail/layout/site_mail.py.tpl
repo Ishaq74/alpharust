@@ -1,0 +1,188 @@
+@@meta when=smtp@@
+"""Modèles d'e-mail du site (mêmes textes et mise en page que Nodemailer / Laravel)."""
+from __future__ import annotations
+
+import html
+import json
+
+MAIL = json.loads(r"""
+{
+  "fr": {
+    "fallback": "Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :",
+    "footer": "Cet e-mail a été envoyé automatiquement par {site}. Merci de ne pas y répondre.",
+    "verify_subject": "Confirmez votre adresse e-mail",
+    "verify_heading": "Confirmez votre e-mail",
+    "verify_greeting": "Bonjour {name},",
+    "verify_body": "Merci d'avoir créé votre compte. Confirmez votre adresse e-mail en cliquant sur le bouton ci-dessous.",
+    "verify_button": "Vérifier mon e-mail",
+    "verify_ignore": "Si vous n'avez pas créé de compte sur {site}, ignorez simplement cet e-mail.",
+    "reset_subject": "Réinitialisez votre mot de passe",
+    "reset_heading": "Réinitialisation du mot de passe",
+    "reset_greeting": "Bonjour {name},",
+    "reset_body": "Nous avons reçu une demande de réinitialisation de votre mot de passe. Cliquez sur le bouton ci-dessous pour en choisir un nouveau.",
+    "reset_button": "Réinitialiser le mot de passe",
+    "reset_expiry": "Ce lien expirera dans 1 heure.",
+    "reset_ignore": "Si vous n'avez pas demandé cette réinitialisation, ignorez cet e-mail. Votre mot de passe restera inchangé.",
+    "contact_subject": "Nouveau message de contact",
+    "contact_heading": "Nouveau message depuis le formulaire de contact",
+    "contact_footer": "Ce message a été envoyé via le formulaire de contact du site.",
+    "field_name": "Nom",
+    "field_email": "E-mail",
+    "field_message": "Message"
+  },
+  "en": {
+    "fallback": "If the button doesn't work, copy and paste this link into your browser:",
+    "footer": "This email was sent automatically by {site}. Please do not reply.",
+    "verify_subject": "Verify your email address",
+    "verify_heading": "Verify your email",
+    "verify_greeting": "Hi {name},",
+    "verify_body": "Thanks for creating your account. Please verify your email address by clicking the button below.",
+    "verify_button": "Verify my email",
+    "verify_ignore": "If you didn't create an account on {site}, you can safely ignore this email.",
+    "reset_subject": "Reset your password",
+    "reset_heading": "Password reset",
+    "reset_greeting": "Hi {name},",
+    "reset_body": "We received a request to reset your password. Click the button below to choose a new one.",
+    "reset_button": "Reset password",
+    "reset_expiry": "This link will expire in 1 hour.",
+    "reset_ignore": "If you didn't request this reset, please ignore this email. Your password will remain unchanged.",
+    "contact_subject": "New contact message",
+    "contact_heading": "New message from the contact form",
+    "contact_footer": "This message was sent via the website contact form.",
+    "field_name": "Name",
+    "field_email": "Email",
+    "field_message": "Message"
+  },
+  "es": {
+    "fallback": "Si el botón no funciona, copia este enlace en tu navegador:",
+    "footer": "Este correo lo ha enviado automáticamente {site}. Por favor, no respondas.",
+    "verify_subject": "Confirma tu dirección de correo",
+    "verify_heading": "Confirma tu correo",
+    "verify_greeting": "Hola {name},",
+    "verify_body": "Gracias por crear tu cuenta. Confirma tu dirección de correo haciendo clic en el botón.",
+    "verify_button": "Verificar mi correo",
+    "verify_ignore": "Si no has creado una cuenta en {site}, puedes ignorar este correo.",
+    "reset_subject": "Restablece tu contraseña",
+    "reset_heading": "Restablecimiento de contraseña",
+    "reset_greeting": "Hola {name},",
+    "reset_body": "Hemos recibido una solicitud para restablecer tu contraseña. Haz clic en el botón para elegir una nueva.",
+    "reset_button": "Restablecer la contraseña",
+    "reset_expiry": "Este enlace caducará en 1 hora.",
+    "reset_ignore": "Si no has solicitado este restablecimiento, ignora este correo. Tu contraseña no cambiará.",
+    "contact_subject": "Nuevo mensaje de contacto",
+    "contact_heading": "Nuevo mensaje del formulario de contacto",
+    "contact_footer": "Este mensaje se envió a través del formulario de contacto del sitio.",
+    "field_name": "Nombre",
+    "field_email": "Correo",
+    "field_message": "Mensaje"
+  },
+  "ar": {
+    "fallback": "إذا لم يعمل الزر، انسخ هذا الرابط إلى متصفحك:",
+    "footer": "أُرسل هذا البريد تلقائيًا من {site}. يُرجى عدم الرد عليه.",
+    "verify_subject": "أكّد عنوان بريدك الإلكتروني",
+    "verify_heading": "تأكيد البريد الإلكتروني",
+    "verify_greeting": "مرحبًا {name}،",
+    "verify_body": "شكرًا لإنشاء حسابك. يُرجى تأكيد بريدك الإلكتروني بالنقر على الزر أدناه.",
+    "verify_button": "تأكيد بريدي الإلكتروني",
+    "verify_ignore": "إذا لم تُنشئ حسابًا على {site}، يمكنك تجاهل هذه الرسالة.",
+    "reset_subject": "إعادة تعيين كلمة المرور",
+    "reset_heading": "إعادة تعيين كلمة المرور",
+    "reset_greeting": "مرحبًا {name}،",
+    "reset_body": "تلقّينا طلبًا لإعادة تعيين كلمة المرور. انقر على الزر أدناه لاختيار كلمة مرور جديدة.",
+    "reset_button": "إعادة تعيين كلمة المرور",
+    "reset_expiry": "تنتهي صلاحية هذا الرابط خلال ساعة واحدة.",
+    "reset_ignore": "إذا لم تطلب إعادة التعيين، تجاهل هذه الرسالة. ستبقى كلمة المرور دون تغيير.",
+    "contact_subject": "رسالة اتصال جديدة",
+    "contact_heading": "رسالة جديدة من نموذج الاتصال",
+    "contact_footer": "أُرسلت هذه الرسالة عبر نموذج الاتصال في الموقع.",
+    "field_name": "الاسم",
+    "field_email": "البريد الإلكتروني",
+    "field_message": "الرسالة"
+  }
+}
+""")
+
+RTL = {"ar"}
+
+
+def strings(locale: str) -> dict:
+    return MAIL.get(locale) or MAIL["fr"]
+
+
+def fill(template: str, **vars) -> str:
+    for k, v in vars.items():
+        template = template.replace("{" + k + "}", str(v))
+    return template
+
+
+def render_layout(locale: str, site: str, *, heading: str, greeting: str, body: str, footnote: str,
+                  button_text: str = "", button_url: str = "", extra: str = "") -> dict:
+    t = strings(locale)
+    direction = "rtl" if locale in RTL else "ltr"
+    align = "right" if direction == "rtl" else "left"
+    esc = html.escape
+    h, g, b, fn = esc(heading), esc(greeting), esc(body).replace("\n", "<br>"), esc(footnote)
+    footer = esc(fill(t["footer"], site=site))
+    button = ""
+    if button_url:
+        u, label, fallback = esc(button_url), esc(button_text), esc(t["fallback"])
+        button = (
+            f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto 28px"><tr>'
+            f'<td style="border-radius:8px;background-color:#4f46e5"><a href="{u}" style="display:inline-block;padding:12px 24px;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif">{label}</a></td></tr></table>'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td>'
+            f'<p style="margin:0 0 6px;font-size:12px;color:#64748b;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;text-align:{align}">{fallback}</p>'
+            f'<p style="margin:0;font-size:12px;color:#4f46e5;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;word-break:break-all;text-align:{align}">{u}</p>'
+            f"</td></tr></table>"
+        )
+    ex_html = (
+        f'<p style="margin:0 0 20px;font-size:13px;color:#94a3b8;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;text-align:center">{esc(extra)}</p>'
+        if extra else ""
+    )
+    html_doc = (
+        f'<!DOCTYPE html><html lang="{esc(locale)}" dir="{direction}"><head><meta charset="utf-8">'
+        f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{h}</title></head>'
+        f'<body style="margin:0;padding:0;background-color:#f8fafc"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f8fafc">'
+        f'<tr><td style="padding:40px 16px" align="center"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background-color:#ffffff;border-radius:16px;border:1px solid #e2e8f0;overflow:hidden">'
+        f'<tr><td style="height:4px;background-color:#4f46e5" aria-hidden="true"></td></tr>'
+        f'<tr><td style="padding:32px 40px 0;text-align:center;font-size:20px;font-weight:700;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif">{esc(site)}</td></tr>'
+        f'<tr><td style="padding:32px 40px"><h1 style="margin:0 0 20px;font-size:24px;font-weight:700;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;text-align:{align}">{h}</h1>'
+        f'<p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;text-align:{align}">{g}</p>'
+        f'<p style="margin:0 0 28px;font-size:15px;color:#475569;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;text-align:{align};line-height:1.6">{b}</p>'
+        f'{button}{ex_html}<hr style="border:none;border-top:1px solid #e2e8f0;margin:0 0 20px">'
+        f'<p style="margin:0;font-size:13px;color:#94a3b8;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;text-align:{align}">{fn}</p></td></tr>'
+        f'<tr><td style="padding:0 40px 28px;text-align:center;font-size:11px;color:#94a3b8;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif">{footer}</td></tr>'
+        f'</table></td></tr></table></body></html>'
+    )
+    lines = [greeting, "", body]
+    if button_url:
+        lines += ["", f"→ {button_url}"]
+    if extra:
+        lines += ["", extra]
+    lines += ["", "---", footnote]
+    return {"html": html_doc, "text": "\n".join(lines)}
+
+
+def verify_email(locale: str, site: str, user_name: str, url: str) -> dict:
+    t = strings(locale)
+    vars_ = dict(name=user_name, site=site)
+    rendered = render_layout(locale, site, heading=t["verify_heading"], greeting=fill(t["verify_greeting"], **vars_),
+                             body=t["verify_body"], button_text=t["verify_button"], button_url=url,
+                             footnote=fill(t["verify_ignore"], **vars_))
+    return {"subject": f'{t["verify_subject"]} — {site}', **rendered}
+
+
+def reset_password(locale: str, site: str, user_name: str, url: str) -> dict:
+    t = strings(locale)
+    vars_ = dict(name=user_name, site=site)
+    rendered = render_layout(locale, site, heading=t["reset_heading"], greeting=fill(t["reset_greeting"], **vars_),
+                             body=t["reset_body"], button_text=t["reset_button"], button_url=url, extra=t["reset_expiry"],
+                             footnote=fill(t["reset_ignore"], **vars_))
+    return {"subject": f'{t["reset_subject"]} — {site}', **rendered}
+
+
+def contact_notice(locale: str, site: str, fields: dict) -> dict:
+    t = strings(locale)
+    parts = [f"{k}: {v}" for k, v in fields.items() if k not in {"locale", "lang"} and v]
+    rendered = render_layout(locale, site, heading=t["contact_heading"], greeting=site,
+                             body="\n\n".join(parts), footnote=t["contact_footer"])
+    return {"subject": f'{t["contact_subject"]} — {site}', **rendered}

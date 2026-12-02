@@ -9,9 +9,23 @@ DATABASE_URL_LOCAL=postgresql://localhost:5432/@@db_name@@
 DATABASE_URL_TEST=postgresql://localhost:5432/@@db_name@@_test
 DATABASE_URL_PROD=postgresql://hote:5432/@@db_name@@
 @@else@@
+@@if mysql@@
+DATABASE_URL_LOCAL=mysql://root@localhost:3306/@@db_name@@
+DATABASE_URL_TEST=mysql://root@localhost:3306/@@db_name@@_test
+DATABASE_URL_PROD=mysql://user:mot-de-passe@hote:3306/@@db_name@@
+@@else@@
+@@if libsql@@
+# Turso / libSQL : URL `libsql://…` ou `https://…` + jeton, ou fichier local `file:./data/…`.
+TURSO_AUTH_TOKEN=
+DATABASE_URL_LOCAL=file:./data/@@db_name@@.db
+DATABASE_URL_TEST=:memory:
+DATABASE_URL_PROD=libsql://votre-base.turso.io
+@@else@@
 DATABASE_URL_LOCAL=./data/@@db_name@@.db
 DATABASE_URL_TEST=:memory:
 DATABASE_URL_PROD=./data/@@db_name@@.prod.db
+@@end@@
+@@end@@
 @@end@@
 @@if auth@@
 

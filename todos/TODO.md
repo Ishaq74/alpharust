@@ -69,6 +69,17 @@
 - [x] Releases cargo-dist (binaires 3 OS, installateurs shell et PowerShell), `cargo install --git … --tag v0.3.0`
 - [x] Preuves : planches et relevés `docs/screenshots/phase12-*`
 
+
+## v0.4.0 « tout choisir sans bloquer » (ADR 0019)
+- [x] SMTP universel (presets Mailpit, Gmail, Brevo, Mailgun, SES, Resend, OVH, custom) dans la CLI, l'assistant et la GUI
+- [x] Vérification, reset et notification de contact : Better Auth + Nodemailer, Fortify, Django `default_token_generator`
+- [x] Mailpit en développement et parcours e2e (inscription → lien) sur les 3 frameworks
+- [x] Bases : Astro mysql + libSQL/Turso ; Laravel mariadb + sqlsrv ; Wagtail `--db sqlite|postgres|mysql`
+- [x] `--ui none` : site sans kit, auth/thème/langues autorisés
+- [x] Export ZIP de la GUI (sans dépendances, bases ni secrets)
+- [x] CI : PostgreSQL et MySQL par framework, job Mailpit e2e
+- [x] README FR+EN, docs, ADR 0019, CHANGELOG 0.4.0, captures (GUI, ZIP, e-mails fr/ar)
+
 ## À faire
 - [ ] Publication sur crates.io (`cargo publish`) : demande le jeton du propriétaire du crate
 - [ ] Sous-commandes `generate astro|laravel|wagtail` avec leurs options propres ; retrait de `--i18n` (version majeure)
@@ -76,7 +87,6 @@
 
 ## Pistes hors périmètre (idées non engagées, aucune tâche ouverte)
 - Générateur WordPress (wp-cli) — reporté, voir ADR 0012
-- Envoi d'e-mails (vérification, invitations) dans la plateforme Astro
 - Vérification `docker build` en CI (le Dockerfile généré n'est pas construit aujourd'hui)
 - Export zip d'un projet généré depuis la GUI
 - Générateur Next.js (les règles `frameworks/nextjs` existent déjà)

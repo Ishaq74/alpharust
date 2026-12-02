@@ -18,14 +18,17 @@ let state: AuthState = {};
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const values = Object.fromEntries([...form.entries()].map(([k, v]) => [k, String(v)]));
+  
   let error = validateAuth('sign_up', values, locale);
+  let notice: string | null = null;
   if (!error) {
-    const result = await signUp(Astro, values, href(AUTH_ROUTES.account, locale));
+    const result = await signUp(Astro, values, href(AUTH_ROUTES.verify, locale));
     if (result.response) return result.response;
-    error = uiText(result.error ?? 'err_generic', locale);
+    if (result.notice) notice = uiText(result.notice, locale);
+    else error = uiText(result.error ?? 'err_generic', locale);
   }
-  state = { error, values };
-  Astro.response.status = 422;
+  state = { error, notice, values };
+  if (error) Astro.response.status = 422;
 }
 const page = authPage('sign_up', state, locale);
 const site = await getSite(Astro.url.pathname, Astro.locals.user);
@@ -53,7 +56,21 @@ const site = await getSite(Astro.url.pathname, Astro.locals.user);
             </Alert>
           </Fragment>
         )}
+        {page.notice && (
+          <Fragment>
+            <Alert variant="success" class="site-form__notice">
+              <AlertTitle>
+                {page.notice}
+              </AlertTitle>
+            </Alert>
+          </Fragment>
+        )}
         <form class="site-form" method="post" action={page.action}>
+          {page.token && (
+            <Fragment>
+              <input type="hidden" name="token" value={page.token} />
+            </Fragment>
+          )}
           <input type="hidden" name="locale" value={site.locale} />
           {(page.fields ?? []).map((field: any) => (
             <Fragment>
@@ -68,6 +85,15 @@ const site = await getSite(Astro.url.pathname, Astro.locals.user);
           <Button type="submit" variant="primary" class="site-block">
             {page.submit}
           </Button>
+          {page.forgot_url && (
+            <Fragment>
+              <p class="site-auth__forgot">
+                <a href={page.forgot_url}>
+                  {page.forgot_label}
+                </a>
+              </p>
+            </Fragment>
+          )}
         </form>
       </CardContent>
       <CardFooter class="site-auth__alt">

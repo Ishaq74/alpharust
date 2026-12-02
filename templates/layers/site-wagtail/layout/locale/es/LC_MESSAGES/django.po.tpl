@@ -125,6 +125,51 @@ msgstr "Todos los campos son obligatorios."
 msgid "Une erreur est survenue, réessayez."
 msgstr "Se ha producido un error; inténtelo de nuevo."
 
+msgid "Mot de passe oublié ?"
+msgstr "¿Has olvidado tu contraseña?"
+
+msgid "Indiquez votre e-mail : nous vous enverrons un lien de réinitialisation."
+msgstr "Indica tu correo y te enviaremos un enlace de restablecimiento."
+
+msgid "Envoyer le lien"
+msgstr "Enviar el enlace"
+
+msgid "Si un compte existe pour cette adresse, un e-mail vient de partir."
+msgstr "Si existe una cuenta con esta dirección, acabamos de enviar un correo."
+
+msgid "Nouveau mot de passe"
+msgstr "Nueva contraseña"
+
+msgid "Choisissez un mot de passe d’au moins 8 caractères."
+msgstr "Elige una contraseña de al menos 8 caracteres."
+
+msgid "Enregistrer le mot de passe"
+msgstr "Guardar la contraseña"
+
+msgid "Votre mot de passe a été mis à jour. Vous pouvez vous connecter."
+msgstr "Tu contraseña se ha actualizado. Ya puedes iniciar sesión."
+
+msgid "Vérifiez votre e-mail"
+msgstr "Verifica tu correo"
+
+msgid "Nous vous avons envoyé un lien de confirmation. Consultez votre boîte de réception."
+msgstr "Te hemos enviado un enlace de confirmación. Revisa tu bandeja de entrada."
+
+msgid "Renvoyer l’e-mail"
+msgstr "Reenviar el correo"
+
+msgid "Un nouveau lien de confirmation a été envoyé."
+msgstr "Se ha enviado un nuevo enlace de confirmación."
+
+msgid "Votre adresse e-mail est confirmée."
+msgstr "Tu dirección de correo está confirmada."
+
+msgid "Confirmer le mot de passe"
+msgstr "Confirmar la contraseña"
+
+msgid "Confirmez votre e-mail avant de vous connecter."
+msgstr "Confirma tu correo antes de iniciar sesión."
+
 msgid "Nouveau message depuis le site"
 msgstr "Nuevo mensaje desde el sitio web"
 

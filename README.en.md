@@ -9,8 +9,11 @@
 2. **Project generation** with the **official tools** (`create-astro`, `composer create-project`, `wagtail start`,
    `cargo new`), real dependency installation, a template layer on top, then **verification** (types, build, tests, lint).
 3. **The same marketing site** in **Astro, Laravel or Wagtail**, with **two design kits** (Tailwind + Starwind or plain
-   CSS): **6 combinations** that render the same, in **French, English, Spanish and Arabic** (RTL), with optional
-   **user accounts** (Better Auth, Laravel Fortify, Django auth), identical SEO and the same baseline CSP in production.
+   CSS) plus **no kit / bring-your-own** (`--ui none`), in **French, English, Spanish and Arabic** (RTL), with optional
+   **user accounts**, **universal SMTP** (Mailpit, Gmail, Brevo, Mailgun, SES, Resend, OVH or custom), official
+   databases (SQLite, PostgreSQL, MySQL; plus libSQL/Turso, MariaDB, SQL Server where the stack supports them),
+   identical SEO and the same baseline CSP in production. After generation the GUI can **download a ZIP** of the project
+   (dependencies, databases and `.env` secrets excluded).
 
 ![The same site on the 6 combinations](docs/screenshots/phase10-6combos-accueil.png)
 
@@ -34,9 +37,9 @@ Prebuilt archives (Linux x86_64/arm64, macOS Intel/Apple Silicon, Windows x86_64
 
 ```bash
 alpharust lint . --profile strict                          # check the current folder
-alpharust generate astro   site --ui starwind --db sqlite --auth --langs fr,en,es,ar
-alpharust generate laravel site --ui css --auth
-alpharust generate wagtail site --ui starwind --langs fr,ar
+alpharust generate astro   site --ui starwind --db sqlite --auth --langs fr,en,es,ar --smtp mailpit
+alpharust generate laravel site --ui css --auth --db mysql
+alpharust generate wagtail site --ui none --auth --langs fr,ar --db postgres
 alpharust new                                              # interactive wizard
 alpharust gui                                              # http://127.0.0.1:3000
 ```
@@ -58,10 +61,11 @@ pinned in `src/scaffold/pins.rs`.
 ## Quality gates
 
 * CI: fmt, clippy `-D warnings`, tests on Linux, Windows and macOS, MSRV 1.89, `cargo deny`, `cargo package`,
-  `tools/dsgen` regeneration + ruff + pytest, real generations of every framework.
-* Nightly: the 6 combinations × 4 languages with `--auth`: structure/SEO/pixel parity, account flows and axe-core
-  (WCAG 2.1 AA, light and dark), screenshots uploaded as artifacts.
+  `tools/dsgen` regeneration + ruff + pytest, real generations of every framework including **PostgreSQL and MySQL**,
+  and a Mailpit e2e job (sign-up → verification email → link) on Astro, Laravel and Wagtail.
+* Nightly: the 6 combinations × 4 languages with `--auth`: structure/SEO/pixel parity, account flows (Mailpit) and
+  axe-core (WCAG 2.1 AA, light and dark), screenshots uploaded as artifacts.
 * Releases: cargo-dist builds binaries and shell/PowerShell installers for every `v*` tag.
 
-Architecture decisions are in [`adr/`](adr/README.md) (latest: [0018](adr/0018-audit-quality-release-0-3.md)).
+Architecture decisions are in [`adr/`](adr/README.md) (latest: [0019](adr/0019-universal-smtp-db-design-export.md)).
 License: see [LICENSE](LICENSE).

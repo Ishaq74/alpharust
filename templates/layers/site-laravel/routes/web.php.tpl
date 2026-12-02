@@ -33,10 +33,20 @@ foreach (array_keys(config('site.locales')) as $locale) {
             // Comptes : pages du site ; les POST (connexion, inscription, déconnexion) sont les routes de Fortify.
             Route::get('/auth/sign-in', [AccountController::class, 'signIn'])->name('auth.sign-in');
             Route::get('/auth/sign-up', [AccountController::class, 'signUp'])->name('auth.sign-up');
+            Route::get('/auth/forgot', [AccountController::class, 'forgot'])->name('auth.forgot');
+            Route::get('/auth/reset/{token}', [AccountController::class, 'reset'])->name('auth.reset');
+            Route::get('/auth/verify', [AccountController::class, 'verify'])->name('auth.verify');
             Route::get('/auth/dashboard', [AccountController::class, 'show'])->name('auth.account');
 @@end@@
         });
 }
+
+@@if auth@@
+@@if smtp@@
+// Vues désactivées dans Fortify : la notification de réinitialisation exige la route nommée `password.reset`.
+Route::get('/auth/reset/{token}', [AccountController::class, 'reset'])->name('password.reset')->middleware('web');
+@@end@@
+@@end@@
 
 // Référencement : robots.txt et plan du site XML (mêmes adresses qu'Astro et Wagtail).
 Route::get('/robots.txt', [SeoController::class, 'robots'])->name('robots');

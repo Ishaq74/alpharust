@@ -230,26 +230,45 @@ final class SiteData
      * @param  array<string, mixed>  $values
      * @return array<string, mixed>
      */
-    public static function authPage(string $kind, ?string $error = null, array $values = []): array
+    public static function authPage(string $kind, ?string $error = null, array $values = [], ?string $notice = null): array
     {
         $ui = trans('site.ui');
-        $other = $kind === 'sign_in' ? 'sign_up' : 'sign_in';
+        $other = $kind === 'sign_up' ? 'sign_in' : 'sign_up';
+        $back = in_array($kind, ['forgot', 'reset', 'verify'], true);
+        $fields = config('site.auth.fields.'.$kind);
+        if ($kind === 'reset') {
+            // Fortify attend `password_confirmation` et l'e-mail (https://laravel.com/docs/fortify#resetting-the-password).
+            $fields = array_map(function (array $f) {
+                if ($f['name'] === 'password_confirm') {
+                    $f['name'] = 'password_confirmation';
+                }
+                return $f;
+            }, $fields);
+            $hasEmail = (bool) array_filter($fields, fn (array $f) => $f['name'] === 'email');
+            if (! $hasEmail) {
+                array_unshift($fields, ['name' => 'email', 'type' => 'email', 'autocomplete' => 'email']);
+            }
+        }
 
         return [
             'title' => $ui[$kind],
             'lead' => $ui[$kind.'_lead'],
-            'submit' => $ui[$kind.'_submit'],
+            'submit' => $kind === 'verify' ? $ui['verify_resend'] : $ui[$kind.'_submit'],
             'error' => $error,
+            'notice' => $notice,
+            'token' => (string) ($values['token'] ?? ''),
             // Formulaire envoyé aux routes POST de Fortify (config/fortify.php : paths).
             'action' => url(config('site.auth.routes.'.$kind)),
             'fields' => array_map(fn (array $f) => $f + [
                 'id' => 'auth-'.$f['name'],
-                'label' => $ui['field_'.$f['name']],
+                'label' => $ui['field_'.($f['name'] === 'password_confirmation' ? 'password_confirm' : $f['name'])],
                 'value' => $f['type'] === 'password' ? '' : (string) ($values[$f['name']] ?? ''),
-            ], config('site.auth.fields.'.$kind)),
-            'alt_text' => $ui[$kind === 'sign_in' ? 'no_account' : 'have_account'],
-            'alt_label' => $ui[$other],
-            'alt_url' => self::href(config('site.auth.routes.'.$other)),
+            ], $fields),
+            'forgot_url' => $kind === 'sign_in' ? self::href(config('site.auth.routes.forgot')) : '',
+            'forgot_label' => $kind === 'sign_in' ? $ui['forgot'] : '',
+            'alt_text' => $back ? $ui['have_account'] : $ui[$kind === 'sign_in' ? 'no_account' : 'have_account'],
+            'alt_label' => $back ? $ui['sign_in'] : $ui[$other],
+            'alt_url' => self::href(config('site.auth.routes.'.($back ? 'sign_in' : $other))),
         ];
     }
 

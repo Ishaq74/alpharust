@@ -34,13 +34,28 @@ class AuthTest extends TestCase
         $this->get('/es/auth/sign-up')->assertOk()->assertSee('Crear mi cuenta');
 @@end@@
         $this->get('/auth/dashboard')->assertRedirect('/auth/sign-in');
+        $this->get('/auth/forgot')->assertOk()->assertSee('Mot de passe oublié');
+        $this->get('/auth/verify')->assertOk()->assertSee('Vérifiez votre e-mail');
     }
 
     public function test_sign_up_sign_out_and_sign_in(): void
     {
+@@if smtp@@
+        \Illuminate\Support\Facades\Notification::fake();
+        $this->post('/auth/sign-up', ['name' => 'Ada', 'email' => 'ada@example.com', 'password' => 'motdepasse', 'locale' => 'fr'])
+            ->assertRedirect('/auth/verify');
+        $this->assertAuthenticated();
+        $user = User::query()->where('email', 'ada@example.com')->first();
+        $this->assertNotNull($user);
+        $this->assertFalse($user->hasVerifiedEmail());
+        \Illuminate\Support\Facades\Notification::assertSentTo($user, \Illuminate\Auth\Notifications\VerifyEmail::class);
+        $user->markEmailAsVerified();
+        $this->actingAs($user->fresh());
+@@else@@
         $this->post('/auth/sign-up', ['name' => 'Ada', 'email' => 'ada@example.com', 'password' => 'motdepasse', 'locale' => 'fr'])
             ->assertRedirect('/auth/dashboard');
         $this->assertAuthenticated();
+@@end@@
         $this->get('/auth/dashboard')->assertOk()->assertSee('ada@example.com')->assertSee('href="/auth/dashboard"', false);
 @@if lang_en@@
         $this->post('/auth/sign-out', ['locale' => 'en'])->assertRedirect('/en');

@@ -24,8 +24,18 @@
                         {% endds_alert_title %}
                     {% endds_alert %}
                 {% endif %}
+                {% if page.notice %}
+                    {% ds_alert variant="success" class_="site-form__notice" %}
+                        {% ds_alert_title %}
+                            {{ page.notice }}
+                        {% endds_alert_title %}
+                    {% endds_alert %}
+                {% endif %}
                 <form class="site-form" method="post" action="{{ page.action }}">
                     {% csrf_token %}
+                    {% if page.token %}
+                        <input type="hidden" name="token" value="{{ page.token }}">
+                    {% endif %}
                     <input type="hidden" name="locale" value="{{ site.locale }}">
                     {% for field in page.fields %}
                         <div class="site-field">
@@ -38,6 +48,13 @@
                     {% ds_button type="submit" variant="primary" class_="site-block" %}
                         {{ page.submit }}
                     {% endds_button %}
+                    {% if page.forgot_url %}
+                        <p class="site-auth__forgot">
+                            <a href="{{ page.forgot_url }}">
+                                {{ page.forgot_label }}
+                            </a>
+                        </p>
+                    {% endif %}
                 </form>
             {% endds_card_content %}
             {% ds_card_footer class_="site-auth__alt" %}

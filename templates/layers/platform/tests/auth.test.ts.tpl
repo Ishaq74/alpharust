@@ -30,6 +30,8 @@ describe.skipIf(!ready)('authentification (Better Auth + Drizzle)', () => {
   });
 
   it('connecte avec le bon mot de passe', async () => {
+    // Avec SMTP, Better Auth exige un e-mail confirmé : le parcours réel est testé en e2e (Mailpit).
+    await getDrizzle().update(user).set({ emailVerified: true }).where(eq(user.email, email));
     const ok = await auth.api.signInEmail({ body: { email, password } });
     expect(ok.token).toBeTruthy();
   });

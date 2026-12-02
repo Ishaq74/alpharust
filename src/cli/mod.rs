@@ -8,8 +8,9 @@ use crate::scaffold::astro::{AstroOptions, PackageManager, Template, TsLevel};
 use crate::scaffold::laravel::{Database, LaravelOptions, Starter};
 use crate::scaffold::platform::{Db, UiKit};
 use crate::scaffold::rust::{CrateKind, RustOptions};
+use crate::scaffold::smtp::{SmtpConfig, SmtpPreset};
 use crate::scaffold::theme::ThemeColors;
-use crate::scaffold::wagtail::WagtailOptions;
+use crate::scaffold::wagtail::{WagtailDb, WagtailOptions};
 use crate::scaffold::{self, Event, Framework, Options, Request};
 use crate::{gui, paths, sarif, tui};
 use anyhow::{bail, Result};
@@ -276,12 +277,12 @@ struct GenOpts {
     #[arg(
         long,
         value_name = "URL",
-        help = "[astro, db postgres] URL PostgreSQL de développement (applique les migrations)"
+        help = "[astro] URL de développement (postgres, mysql ou libsql/Turso) : applique les migrations"
     )]
     db_url: Option<String>,
     #[arg(
         long,
-        help = "comptes du site : [astro] Better Auth (exige --db) ; [laravel] Fortify ; [wagtail] auth Django (exigent --ui)"
+        help = "comptes du site : [astro] Better Auth (exige --db) ; [laravel] Fortify ; [wagtail] auth Django (exigent --ui none|css|starwind)"
     )]
     auth: bool,
     #[arg(
@@ -326,8 +327,8 @@ struct GenOpts {
     pest: bool,
     #[arg(
         long,
-        value_name = "sqlite|postgres|mysql|none",
-        help = "base de données — [laravel] sqlite (défaut), postgres (pilote pgsql), mysql ; [astro] base Drizzle : none (défaut), sqlite, postgres"
+        value_name = "sqlite|postgres|mysql|mariadb|sqlsrv|libsql|none",
+        help = "base de données — [astro] none (défaut), sqlite, postgres, mysql, libsql (Turso) ; [laravel] sqlite (défaut), postgres (pgsql), mysql, mariadb, sqlsrv ; [wagtail] sqlite (défaut), postgres, mysql"
     )]
     db: Option<String>,
     #[arg(long, help = "[laravel] npm install && npm run build même sans kit")]
@@ -341,6 +342,56 @@ struct GenOpts {
     packages: Vec<String>,
     #[arg(long, help = "[wagtail] ne pas exécuter migrate")]
     no_migrate: bool,
+    // — Courrier (Astro, Laravel, Wagtail) —
+    #[arg(
+        long,
+        value_name = "none|mailpit|gmail|brevo|mailgun|ses|resend|ovh|custom",
+        help = "relais SMTP — Mailpit par défaut dès qu'il y a des comptes ou un formulaire de contact ; --smtp none désactive l'envoi"
+    )]
+    smtp: Option<String>,
+    #[arg(
+        long,
+        value_name = "HOTE",
+        help = "hôte SMTP (surcharge le préréglage, obligatoire avec --smtp custom)"
+    )]
+    smtp_host: Option<String>,
+    #[arg(
+        long,
+        value_name = "PORT",
+        help = "port SMTP (défaut du préréglage : 587, 465 pour OVH, 1025 pour Mailpit)"
+    )]
+    smtp_port: Option<u16>,
+    #[arg(
+        long,
+        help = "TLS implicite (port 465) ; sans ce drapeau : STARTTLS (587) ou clair (Mailpit)"
+    )]
+    smtp_secure: bool,
+    #[arg(
+        long,
+        value_name = "USER",
+        help = "utilisateur SMTP (le mot de passe se renseigne dans .env : SMTP_PASS / MAIL_PASSWORD / EMAIL_HOST_PASSWORD)"
+    )]
+    smtp_user: Option<String>,
+    #[arg(
+        long,
+        value_name = "EMAIL",
+        help = "adresse d'expédition (SMTP_FROM_EMAIL / MAIL_FROM_ADDRESS / DEFAULT_FROM_EMAIL)"
+    )]
+    smtp_from: Option<String>,
+    #[arg(long, value_name = "NOM", help = "nom d'expédition")]
+    smtp_from_name: Option<String>,
+    #[arg(
+        long,
+        value_name = "EMAIL",
+        help = "destinataire des notifications du formulaire de contact"
+    )]
+    smtp_notify: Option<String>,
+    #[arg(
+        long,
+        value_name = "REGION",
+        help = "[smtp ses] région AWS (défaut eu-west-1)"
+    )]
+    smtp_region: Option<String>,
     // — Rust —
     #[arg(long, value_name = "bin|lib", help = "[rust] type de crate")]
     kind: Option<String>,
@@ -368,13 +419,15 @@ fn parse_opt<T>(
     }
 }
 
-/// `--ui` pour Laravel et Wagtail : `css` (design kit en CSS pur), `starwind` (même catalogue, Tailwind + classes
-/// Starwind) ou `none`. Renvoie (catalogue, starwind).
-fn parse_catalog_ui(v: &Option<String>) -> Result<(bool, bool)> {
+/// `--ui` pour Laravel et Wagtail : `css`, `starwind` ou `none` (site sans kit). Renvoie (site, starwind, kit).
+fn parse_catalog_ui(v: &Option<String>) -> Result<(bool, bool, bool)> {
+    // (site vitrine, starwind, kit de composants). `--ui` absent = pas de site ;
+    // `--ui none` = site sans kit (vous apportez vos styles) ; css / starwind = catalogue.
     match v.as_deref() {
-        None | Some("none") => Ok((false, false)),
-        Some("css") | Some("concordia") => Ok((true, false)),
-        Some("starwind") => Ok((true, true)),
+        None => Ok((false, false, false)),
+        Some("none") => Ok((true, false, false)),
+        Some("css") | Some("concordia") => Ok((true, false, true)),
+        Some("starwind") => Ok((true, true, true)),
         Some(other) => {
             bail!("valeur invalide pour --ui : `{other}` (attendu pour laravel et wagtail : none, css, starwind)")
         }
@@ -397,6 +450,45 @@ fn theme_from(o: &GenOpts) -> Option<ThemeColors> {
         t.accent = c.clone();
     }
     Some(t)
+}
+
+fn smtp_from(o: &GenOpts) -> Result<Option<SmtpConfig>> {
+    let preset = parse_opt(
+        "--smtp",
+        &o.smtp,
+        SmtpPreset::parse,
+        "none, mailpit, gmail, brevo, mailgun, ses, resend, ovh, custom",
+    )?;
+    let touched = preset.is_some()
+        || o.smtp_host.is_some()
+        || o.smtp_port.is_some()
+        || o.smtp_secure
+        || o.smtp_user.is_some()
+        || o.smtp_from.is_some()
+        || o.smtp_from_name.is_some()
+        || o.smtp_notify.is_some()
+        || o.smtp_region.is_some();
+    if !touched {
+        return Ok(None);
+    }
+    let preset = preset.unwrap_or(if o.smtp_host.is_some() {
+        SmtpPreset::Custom
+    } else {
+        SmtpPreset::Mailpit
+    });
+    let cfg = SmtpConfig {
+        preset,
+        host: o.smtp_host.clone(),
+        port: o.smtp_port,
+        secure: o.smtp_secure.then_some(true),
+        user: o.smtp_user.clone(),
+        from_email: o.smtp_from.clone(),
+        from_name: o.smtp_from_name.clone(),
+        region: o.smtp_region.clone(),
+        notify: o.smtp_notify.clone(),
+    };
+    cfg.validate()?;
+    Ok(Some(cfg))
 }
 
 /// Construit la demande depuis les flags ; refuse les options d'un autre framework.
@@ -433,11 +525,28 @@ fn request_from(framework: Framework, name: &str, o: &GenOpts) -> Result<Request
     if wagtail_set && framework != Framework::Wagtail {
         foreign.push("wagtail (--package, --no-migrate)");
     }
-    if o.db.is_some() && !matches!(framework, Framework::Astro | Framework::Laravel) {
-        foreign.push("astro/laravel (--db)");
+    if o.db.is_some()
+        && !matches!(
+            framework,
+            Framework::Astro | Framework::Laravel | Framework::Wagtail
+        )
+    {
+        foreign.push("astro/laravel/wagtail (--db)");
     }
     if rust_set && framework != Framework::Rust {
         foreign.push("rust (--kind, --edition, --dep)");
+    }
+    let smtp_set = o.smtp.is_some()
+        || o.smtp_host.is_some()
+        || o.smtp_port.is_some()
+        || o.smtp_secure
+        || o.smtp_user.is_some()
+        || o.smtp_from.is_some()
+        || o.smtp_from_name.is_some()
+        || o.smtp_notify.is_some()
+        || o.smtp_region.is_some();
+    if smtp_set && framework == Framework::Rust {
+        foreign.push("smtp (--smtp, --smtp-host…) : disponible pour Astro, Laravel et Wagtail");
     }
     if !foreign.is_empty() {
         bail!(
@@ -452,6 +561,7 @@ fn request_from(framework: Framework, name: &str, o: &GenOpts) -> Result<Request
     req.install = !o.no_install;
     req.verify = !o.no_verify;
     req.git = !o.no_git;
+    req.smtp = smtp_from(o)?;
     req.options = match framework {
         Framework::Astro => {
             let mut a = AstroOptions::default();
@@ -482,7 +592,12 @@ fn request_from(framework: Framework, name: &str, o: &GenOpts) -> Result<Request
             if let Some(v) = parse_opt("--ui", &o.ui, UiKit::parse, "none, starwind, concordia")? {
                 a.ui = v;
             }
-            if let Some(v) = parse_opt("--db", &o.db, Db::parse, "none, postgres, sqlite")? {
+            if let Some(v) = parse_opt(
+                "--db",
+                &o.db,
+                Db::parse,
+                "none, sqlite, postgres, mysql, libsql",
+            )? {
                 a.database = v;
             }
             a.db_url = o.db_url.clone();
@@ -532,14 +647,14 @@ fn request_from(framework: Framework, name: &str, o: &GenOpts) -> Result<Request
                 "--db",
                 &o.db,
                 Database::parse,
-                "sqlite, postgres (pgsql), mysql",
+                "sqlite, postgres (pgsql), mysql, mariadb, sqlsrv",
             )? {
                 l.database = v;
             }
             l.dark = o.dark;
             l.pest = o.pest;
             l.frontend = o.frontend;
-            (l.ui, l.starwind) = parse_catalog_ui(&o.ui)?;
+            (l.ui, l.starwind, l.kit) = parse_catalog_ui(&o.ui)?;
             l.theme = theme_from(o);
             l.auth = o.auth;
             l.icons = o.icons.clone();
@@ -548,17 +663,23 @@ fn request_from(framework: Framework, name: &str, o: &GenOpts) -> Result<Request
             Options::Laravel(l)
         }
         Framework::Wagtail => {
-            let (ui, starwind) = parse_catalog_ui(&o.ui)?;
-            let w = WagtailOptions {
+            let (ui, starwind, kit) = parse_catalog_ui(&o.ui)?;
+            let mut w = WagtailOptions {
                 packages: o.packages.clone(),
                 migrate: !o.no_migrate,
                 ui,
                 starwind,
+                kit,
                 theme: theme_from(o),
                 auth: o.auth,
                 icons: o.icons.clone(),
                 langs: o.langs.clone(),
+                ..Default::default()
             };
+            if let Some(v) = parse_opt("--db", &o.db, WagtailDb::parse, "sqlite, postgres, mysql")?
+            {
+                w.database = v;
+            }
             w.validate()?;
             Options::Wagtail(w)
         }

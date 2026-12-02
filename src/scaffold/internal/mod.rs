@@ -87,16 +87,18 @@ pub fn build_ctx(req: &Request, plan: &Plan) -> Ctx {
             }
             let db_name = vars.slug.replace('-', "_");
             let default_url = match o.database {
-                // identifiants de développement local uniquement (serveur PostgreSQL de la machine)
+                // identifiants de développement local uniquement
                 Db::Postgres => {
                     let creds = format!("{DEV_PG_USER}:{DEV_PG_USER}");
                     format!("postgresql://{creds}@localhost:5432/{db_name}")
                 }
+                Db::Mysql => format!("mysql://root@localhost:3306/{db_name}"),
+                Db::Libsql => format!("file:./data/{db_name}.db"),
                 _ => format!("./data/{db_name}.db"),
             };
             let local = o.db_url.clone().unwrap_or(default_url);
             let test = match o.database {
-                Db::Postgres => match local.rsplit_once('/') {
+                Db::Postgres | Db::Mysql => match local.rsplit_once('/') {
                     Some((head, base)) => {
                         format!("{head}/{}_test", base.split('?').next().unwrap_or(base))
                     }
@@ -109,14 +111,7 @@ pub fn build_ctx(req: &Request, plan: &Plan) -> Ctx {
                 .var("db_name", db_name)
                 .var("secret", random_secret())
                 .var("dialect", o.database.dialect())
-                .var(
-                    "drizzle_dialect",
-                    if o.database == Db::Postgres {
-                        "postgresql"
-                    } else {
-                        "sqlite"
-                    },
-                )
+                .var("drizzle_dialect", o.database.drizzle_dialect())
                 .var(
                     "locales_ts",
                     o.locales()
@@ -146,6 +141,7 @@ pub fn build_ctx(req: &Request, plan: &Plan) -> Ctx {
             ctx.flag("lib", o.kind == super::rust::CrateKind::Lib);
         }
     }
+    ctx.flag("smtp", req.effective_smtp().is_some());
     ctx
 }
 
@@ -391,6 +387,8 @@ fn run_internal(
         Internal::PackageScripts(scripts) => patch_package_scripts(target, scripts).map(Some),
         Internal::NpmAllowScripts(pkgs) => patch_allow_scripts(target, pkgs).map(Some),
         Internal::LaravelEnv(db) => patch_laravel_env(target, *db, &req.name).map(Some),
+        Internal::WagtailEnv(db) => patch_wagtail_env(target, *db, &req.name).map(Some),
+        Internal::SmtpEnv => patch_smtp_env(target, req).map(Some),
         Internal::LaravelRoutes => patch_laravel_routes(target).map(Some),
         Internal::WriteManifest => write_manifest(req, target).map(|_| None),
         Internal::GitInit => git_init(target, cancel, on_line).map(Some),
@@ -914,11 +912,361 @@ pub fn patch_astro_site(target: &Path, url: &str) -> Result<String> {
     Ok(format!("site = {url}"))
 }
 
+/// Remplace ou ajoute chaque `CLÉ=valeur` du bloc SMTP (Laravel a déjà des `MAIL_*`).
+fn upsert_env_block(existing: &str, block: &str) -> String {
+    let mut lines: Vec<String> = if existing.is_empty() {
+        Vec::new()
+    } else {
+        existing.split('\n').map(str::to_string).collect()
+    };
+    // retire un éventuel saut de ligne final vide pour le recomposer ensuite
+    if lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    for raw in block.lines() {
+        if raw.starts_with('#') || raw.is_empty() || !raw.contains('=') {
+            if raw.starts_with('#') && !lines.iter().any(|l| l == raw) {
+                lines.push(raw.to_string());
+            }
+            continue;
+        }
+        let key = raw.split('=').next().unwrap();
+        if let Some(idx) = lines.iter().position(|l| l.starts_with(&format!("{key}="))) {
+            lines[idx] = raw.to_string();
+        } else {
+            lines.push(raw.to_string());
+        }
+    }
+    let mut out = lines.join("\n");
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+pub fn patch_smtp_env(target: &Path, req: &Request) -> Result<String> {
+    let Some(cfg) = req.effective_smtp() else {
+        return Ok("smtp désactivé".into());
+    };
+    let resolved = cfg.resolve()?;
+    let kind = match req.framework() {
+        crate::scaffold::Framework::Astro => super::smtp::EnvKind::Astro,
+        crate::scaffold::Framework::Laravel => super::smtp::EnvKind::Laravel,
+        crate::scaffold::Framework::Wagtail => super::smtp::EnvKind::Django,
+        crate::scaffold::Framework::Rust => return Ok("pas de courrier pour Rust".into()),
+    };
+    let block = resolved.env_block(kind, &req.name);
+    let mut touched = 0;
+    for file in [".env", ".env.example"] {
+        let path = target.join(file);
+        if !path.is_file() {
+            // Wagtail n'écrit pas de `.env` tout seul : on crée les deux fichiers.
+            fs::write(&path, format!("{block}\n"))?;
+            touched += 1;
+            continue;
+        }
+        let text = upsert_env_block(&fs::read_to_string(&path)?, &block);
+        fs::write(&path, text)?;
+        touched += 1;
+    }
+    if matches!(kind, super::smtp::EnvKind::Django) {
+        patch_django_email_settings(target, req)?;
+    }
+    let mut extra = String::new();
+    if matches!(kind, super::smtp::EnvKind::Laravel) {
+        extra = patch_laravel_must_verify_email(target)?;
+    }
+    Ok(format!(
+        "{touched} fichier(s) .env : SMTP {} {}:{}{extra}",
+        resolved.preset.id(),
+        resolved.host,
+        resolved.port
+    ))
+}
+
+/// Le squelette officiel `laravel/laravel` laisse `MustVerifyEmail` commenté.
+/// Sans l'interface, Fortify inscrit l'utilisateur mais l'écouteur
+/// `SendEmailVerificationNotification` n'envoie pas `VerifyEmail`
+/// (https://laravel.com/docs/verification#model-preparation).
+fn patch_laravel_must_verify_email(target: &Path) -> Result<String> {
+    let path = target.join("app/Models/User.php");
+    if !path.is_file() {
+        return Ok(String::new());
+    }
+    let mut text = fs::read_to_string(&path)?;
+    if text.contains("implements MustVerifyEmail") {
+        return Ok(String::new());
+    }
+    if text.contains("// use Illuminate\\Contracts\\Auth\\MustVerifyEmail;") {
+        text = text.replace(
+            "// use Illuminate\\Contracts\\Auth\\MustVerifyEmail;",
+            "use Illuminate\\Contracts\\Auth\\MustVerifyEmail;",
+        );
+    } else if !text.contains("use Illuminate\\Contracts\\Auth\\MustVerifyEmail;") {
+        if let Some(idx) = text.find("\nuse ") {
+            text.insert_str(
+                idx + 1,
+                "use Illuminate\\Contracts\\Auth\\MustVerifyEmail;\n",
+            );
+        }
+    }
+    const HEAD: &str = "class User extends Authenticatable";
+    if let Some(at) = text.find(HEAD) {
+        let after = at + HEAD.len();
+        let rest = text[after..].trim_start();
+        if rest.starts_with("implements") {
+            if !rest.contains("MustVerifyEmail") {
+                if let Some(impl_at) = text[after..].find("implements ") {
+                    let ins = after + impl_at + "implements ".len();
+                    text.insert_str(ins, "MustVerifyEmail, ");
+                }
+            }
+        } else {
+            text.insert_str(after, " implements MustVerifyEmail");
+        }
+    }
+    fs::write(&path, text)?;
+    Ok(" ; modèle User : MustVerifyEmail".into())
+}
+
+/// Branche `MAILERS` (Django 6.1) et charge le `.env` dans `settings/base.py` (https://docs.djangoproject.com/en/stable/topics/email/).
+fn patch_django_email_settings(target: &Path, req: &Request) -> Result<()> {
+    let pkg = Vars::new(&req.name)?.pkg;
+    let path = target.join(format!("{pkg}/settings/base.py"));
+    if !path.is_file() {
+        return Ok(());
+    }
+    let mut text = fs::read_to_string(&path)?;
+    if !text.contains("AlphaRust-MAILERS") {
+        if !text.contains("import os") {
+            text = format!("import os\n{text}");
+        }
+        if !text.contains("import sys") {
+            text = text.replacen("import os\n", "import os\nimport sys\n", 1);
+            if !text.contains("import sys") {
+                text = format!("import sys\n{text}");
+            }
+        }
+        if !text.contains("def _load_dotenv(") {
+            text.push_str(DJANGO_EMAIL_SETTINGS);
+        }
+        text.push_str(DJANGO_EMAIL_VARS);
+        fs::write(&path, text)?;
+    }
+    patch_django_dev_mailers(&target.join(format!("{pkg}/settings/dev.py")))?;
+    Ok(())
+}
+
+/// `wagtail start` impose un backend console dans `settings/dev.py`, ce qui écrase le MAILERS de base.py.
+fn patch_django_dev_mailers(path: &Path) -> Result<()> {
+    if !path.is_file() {
+        return Ok(());
+    }
+    let mut text = fs::read_to_string(path)?;
+    if text.contains("AlphaRust-MAILERS-DEV") {
+        return Ok(());
+    }
+    text.push_str(DJANGO_EMAIL_DEV);
+    fs::write(path, text)?;
+    Ok(())
+}
+
+const DJANGO_EMAIL_SETTINGS: &str = r##"
+# Lecture du fichier `.env` (base de données, courrier).
+def _load_dotenv(path):
+    try:
+        raw_env = path.read_text(encoding="utf-8")
+    except OSError:
+        return
+    for raw in raw_env.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip("'").strip('"')
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+_load_dotenv(BASE_DIR / ".env")
+
+"##;
+
+const DJANGO_EMAIL_VARS: &str = r##"
+# AlphaRust-MAILERS — https://docs.djangoproject.com/en/stable/topics/email/#configuring-email
+MAILERS = {
+    "default": {
+        "BACKEND": os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"),
+        "OPTIONS": {
+            "host": os.environ.get("EMAIL_HOST", "localhost"),
+            "port": int(os.environ.get("EMAIL_PORT", "25")),
+            "username": os.environ.get("EMAIL_HOST_USER", ""),
+            "password": os.environ.get("EMAIL_HOST_PASSWORD", ""),
+            "use_tls": os.environ.get("EMAIL_USE_TLS", "False") == "True",
+            "use_ssl": os.environ.get("EMAIL_USE_SSL", "False") == "True",
+        },
+    },
+}
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "webmaster@localhost")
+SERVER_EMAIL = os.environ.get("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
+if "test" in sys.argv:
+    MAILERS = {"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}
+"##;
+
+const DJANGO_EMAIL_DEV: &str = r##"
+# AlphaRust-MAILERS-DEV — https://docs.djangoproject.com/en/stable/topics/email/#configuring-email
+# wagtail start écrase MAILERS par un backend console en dev. Si un hôte SMTP
+# est défini (.env, Mailpit), on rétablit le courrier SMTP de base.py.
+if os.environ.get("EMAIL_HOST"):
+    MAILERS = {
+        "default": {
+            "BACKEND": os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"),
+            "OPTIONS": {
+                "host": os.environ.get("EMAIL_HOST", "localhost"),
+                "port": int(os.environ.get("EMAIL_PORT", "25")),
+                "username": os.environ.get("EMAIL_HOST_USER", ""),
+                "password": os.environ.get("EMAIL_HOST_PASSWORD", ""),
+                "use_tls": os.environ.get("EMAIL_USE_TLS", "False") == "True",
+                "use_ssl": os.environ.get("EMAIL_USE_SSL", "False") == "True",
+            },
+        },
+    }
+"##;
+
+pub fn patch_wagtail_env(
+    target: &Path,
+    db: super::wagtail::WagtailDb,
+    name: &str,
+) -> Result<String> {
+    let pkg = Vars::new(name)?.pkg;
+    let settings = [
+        ("DJANGO_DB_ENGINE", db.engine().to_string()),
+        (
+            "DJANGO_DB_NAME",
+            if db == super::wagtail::WagtailDb::Sqlite {
+                "db.sqlite3".into()
+            } else {
+                pkg.clone()
+            },
+        ),
+        (
+            "DJANGO_DB_USER",
+            if db == super::wagtail::WagtailDb::Postgres {
+                "postgres".into()
+            } else if db == super::wagtail::WagtailDb::Mysql {
+                "root".into()
+            } else {
+                String::new()
+            },
+        ),
+        ("DJANGO_DB_PASSWORD", String::new()),
+        (
+            "DJANGO_DB_HOST",
+            if db == super::wagtail::WagtailDb::Sqlite {
+                String::new()
+            } else {
+                "127.0.0.1".into()
+            },
+        ),
+        (
+            "DJANGO_DB_PORT",
+            match db {
+                super::wagtail::WagtailDb::Postgres => "5432".into(),
+                super::wagtail::WagtailDb::Mysql => "3306".into(),
+                super::wagtail::WagtailDb::Sqlite => String::new(),
+            },
+        ),
+    ];
+    let block: String = settings.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+    for file in [".env", ".env.example"] {
+        let path = target.join(file);
+        let existing = if path.is_file() {
+            fs::read_to_string(&path)?
+        } else {
+            String::new()
+        };
+        fs::write(&path, upsert_env_block(&existing, &block))?;
+    }
+    patch_django_database_settings(target, &pkg)?;
+    Ok(format!(
+        "base {} configurée (ENGINE={})",
+        db.id(),
+        db.engine()
+    ))
+}
+
+/// Remplace le `DATABASES` SQLite de `wagtail start` par une lecture des variables `DJANGO_DB_*`.
+fn patch_django_database_settings(target: &Path, pkg: &str) -> Result<()> {
+    let path = target.join(format!("{pkg}/settings/base.py"));
+    if !path.is_file() {
+        return Ok(());
+    }
+    let mut text = fs::read_to_string(&path)?;
+    if text.contains("DJANGO_DB_ENGINE") {
+        return Ok(());
+    }
+    if !text.contains("import os") {
+        text = format!("import os\n{text}");
+    }
+    if !text.contains("def _load_dotenv(") {
+        text.push_str(DJANGO_EMAIL_SETTINGS);
+    }
+    // Remplacer le bloc DATABASES officiel par une configuration pilotée par l'environnement.
+    const MARK: &str = "DATABASES = {";
+    if let Some(start) = text.find(MARK) {
+        let rest = &text[start..];
+        let mut depth = 0i32;
+        let mut end = None;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        // include trailing newline if present
+                        let mut e = start + i + 1;
+                        if rest.as_bytes().get(i + 1) == Some(&b'\n') {
+                            e += 1;
+                        }
+                        end = Some(e);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(end) = end {
+            text.replace_range(start..end, DJANGO_DATABASES);
+        }
+    } else {
+        text.push('\n');
+        text.push_str(DJANGO_DATABASES);
+    }
+    fs::write(&path, text)?;
+    Ok(())
+}
+
+const DJANGO_DATABASES: &str = r##"DATABASES = {
+    "default": {
+        "ENGINE": os.environ.get("DJANGO_DB_ENGINE", "django.db.backends.sqlite3"),
+        "NAME": (
+            str(BASE_DIR / os.environ.get("DJANGO_DB_NAME", "db.sqlite3"))
+            if os.environ.get("DJANGO_DB_ENGINE", "django.db.backends.sqlite3").endswith("sqlite3")
+            else os.environ.get("DJANGO_DB_NAME", "")
+        ),
+        "USER": os.environ.get("DJANGO_DB_USER", ""),
+        "PASSWORD": os.environ.get("DJANGO_DB_PASSWORD", ""),
+        "HOST": os.environ.get("DJANGO_DB_HOST", ""),
+        "PORT": os.environ.get("DJANGO_DB_PORT", ""),
+    }
+}
+"##;
+
 pub fn patch_laravel_env(target: &Path, db: Database, name: &str) -> Result<String> {
     let pkg = Vars::new(name)?.pkg;
     let (port, user) = match db {
-        Database::Mysql => ("3306", "root"),
+        Database::Mysql | Database::Mariadb => ("3306", "root"),
         Database::Pgsql => ("5432", "postgres"),
+        Database::Sqlsrv => ("1433", "sa"),
         Database::Sqlite => return Ok("sqlite : aucune modification".into()),
     };
     let settings = [
@@ -1150,6 +1498,33 @@ fn lint(target: &Path, state: &mut State, on_line: &mut dyn FnMut(&str)) -> Resu
 #[cfg(test)]
 mod tests {
     #[test]
+    fn smtp_env_upserts_official_keys_without_duplicating() {
+        use crate::scaffold::{smtp, Framework, Request};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".env"),
+            "APP_NAME=Demo\nMAIL_HOST=old.example\nMAIL_PORT=25\n",
+        )
+        .unwrap();
+        let mut req = Request::new(Framework::Laravel, "Demo");
+        req.smtp = Some(smtp::SmtpConfig {
+            preset: smtp::SmtpPreset::Mailpit,
+            ..smtp::SmtpConfig::default()
+        });
+        let msg = super::patch_smtp_env(dir.path(), &req).unwrap();
+        assert!(msg.contains("mailpit"), "{msg}");
+        let text = std::fs::read_to_string(dir.path().join(".env")).unwrap();
+        assert!(text.contains("MAIL_HOST=127.0.0.1"), "{text}");
+        assert!(text.contains("MAIL_PORT=1025"), "{text}");
+        assert_eq!(text.matches("MAIL_HOST=").count(), 1, "{text}");
+        assert!(text.contains("APP_NAME=Demo"), "{text}");
+        // second passage idempotent
+        super::patch_smtp_env(dir.path(), &req).unwrap();
+        let text2 = std::fs::read_to_string(dir.path().join(".env")).unwrap();
+        assert_eq!(text2.matches("MAIL_HOST=").count(), 1, "{text2}");
+    }
+
+    #[test]
     fn every_tailwind_asset_has_a_pinned_checksum() {
         for asset in [
             "tailwindcss-linux-x64",
@@ -1296,6 +1671,64 @@ mod tests {
         patch_laravel_routes(d.path()).unwrap();
         let w = fs::read_to_string(d.path().join("routes/web.php")).unwrap();
         assert_eq!(w.matches("pages.php").count(), 1);
+    }
+
+    #[test]
+    fn django_email_settings_use_mailers() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("vitrine/settings");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("base.py"),
+            "import os\nMAILERS = {\"default\": {\"BACKEND\": \"django.core.mail.backends.console.EmailBackend\"}}\n",
+        )
+        .unwrap();
+        let req = crate::scaffold::Request::new(crate::scaffold::Framework::Wagtail, "vitrine");
+        fs::write(
+            dir.join("dev.py"),
+            "from .base import *\n\nMAILERS = {\n    \"default\": {\n        \"BACKEND\": \"django.core.mail.backends.console.EmailBackend\",\n    },\n}\n",
+        )
+        .unwrap();
+        patch_django_email_settings(d.path(), &req).unwrap();
+        let t = fs::read_to_string(dir.join("base.py")).unwrap();
+        assert!(t.contains("AlphaRust-MAILERS"), "{t}");
+        assert!(t.contains("\"host\": os.environ.get(\"EMAIL_HOST\""));
+        assert!(!t.contains("EMAIL_HOST = os.environ.get"));
+        let dev = fs::read_to_string(dir.join("dev.py")).unwrap();
+        assert!(dev.contains("AlphaRust-MAILERS-DEV"), "{dev}");
+        assert!(dev.contains("os.environ.get(\"EMAIL_HOST\")"), "{dev}");
+        let base_len = t.len();
+        let dev_len = dev.len();
+        patch_django_email_settings(d.path(), &req).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("base.py")).unwrap().len(),
+            base_len
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("dev.py")).unwrap().len(),
+            dev_len
+        );
+    }
+
+    #[test]
+    fn laravel_user_gets_must_verify_email() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("app/Models");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("User.php"),
+            "<?php\n\nnamespace App\\Models;\n\n// use Illuminate\\Contracts\\Auth\\MustVerifyEmail;\nuse Illuminate\\Foundation\\Auth\\User as Authenticatable;\n\nclass User extends Authenticatable\n{\n}\n",
+        )
+        .unwrap();
+        let msg = patch_laravel_must_verify_email(d.path()).unwrap();
+        assert!(msg.contains("MustVerifyEmail"), "{msg}");
+        let t = fs::read_to_string(dir.join("User.php")).unwrap();
+        assert!(t.contains("use Illuminate\\Contracts\\Auth\\MustVerifyEmail;"));
+        assert!(!t.contains("// use Illuminate\\Contracts\\Auth\\MustVerifyEmail;"));
+        assert!(t.contains("class User extends Authenticatable implements MustVerifyEmail"));
+        assert!(patch_laravel_must_verify_email(d.path())
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

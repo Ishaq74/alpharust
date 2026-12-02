@@ -58,11 +58,14 @@ SITE, SERVICES, POSTS, PAGES, FIELDS, UI = (getattr(L[DEFAULT], k) for k in ('SI
 SIMPLE_PAGES = ['about', 'legal', 'privacy']
 
 # Comptes (--auth) : mêmes adresses et mêmes champs dans les trois frameworks (Better Auth, Fortify, auth Django).
-AUTH_ROUTES = {'sign_in': '/auth/sign-in', 'sign_up': '/auth/sign-up', 'account': '/auth/dashboard'}
+AUTH_ROUTES = {'sign_in': '/auth/sign-in', 'sign_up': '/auth/sign-up', 'account': '/auth/dashboard', 'forgot': '/auth/forgot', 'reset': '/auth/reset', 'verify': '/auth/verify'}
 # champ : (nom, type, autocomplete) ; le libellé est site.ui.field_<nom>
 AUTH_FIELDS = {
     'sign_in': [('email', 'email', 'email'), ('password', 'password', 'current-password')],
     'sign_up': [('name', 'text', 'name'), ('email', 'email', 'email'), ('password', 'password', 'new-password')],
+    'forgot': [('email', 'email', 'email')],
+    'reset': [('password', 'password', 'new-password'), ('password_confirm', 'password', 'new-password')],
+    'verify': [('email', 'email', 'email')],
 }
 PASSWORD_MIN = 8
 

@@ -8,6 +8,8 @@
 //!   le lint n'accepte que des chemins sous le dossier courant ou sous `sites/`.
 //! * Le client n'insère jamais de texte non échappé dans le DOM (`textContent` / helper `h()`).
 
+mod export;
+
 use crate::engine::{self, composer};
 use crate::parser::Rule;
 use crate::profiles::Profile;
@@ -360,6 +362,19 @@ fn framework_schema() -> Value {
                     {"id": "none", "label": "Aucune"},
                     {"id": "sqlite", "label": "SQLite (better-sqlite3)"},
                     {"id": "postgres", "label": "PostgreSQL (pg)"},
+                    {"id": "mysql", "label": "MySQL (mysql2)"},
+                    {"id": "libsql", "label": "libSQL / Turso (@libsql/client)"},
+                ],
+                "smtp": [
+                    {"id": "mailpit", "label": "Mailpit (développement, port 1025)"},
+                    {"id": "gmail", "label": "Gmail"},
+                    {"id": "brevo", "label": "Brevo"},
+                    {"id": "mailgun", "label": "Mailgun"},
+                    {"id": "ses", "label": "Amazon SES"},
+                    {"id": "resend", "label": "Resend SMTP"},
+                    {"id": "ovh", "label": "OVH"},
+                    {"id": "custom", "label": "SMTP personnalisé"},
+                    {"id": "none", "label": "Aucun (pas d'envoi)"},
                 ],
                 "auth_plugins": platform::AUTH_PLUGINS.iter().map(|(n, d)| json!({"id": n, "description": d})).collect::<Vec<_>>(),
                 "locales": platform::LOCALES.iter().map(|(n, d)| json!({"id": n, "label": d})).collect::<Vec<_>>(),
@@ -379,14 +394,39 @@ fn framework_schema() -> Value {
             "description": "Application PHP : `composer create-project laravel/laravel`, kit Breeze optionnel, migrations et tests exécutés.",
             "options": {
                 "starter": Starter::ALL.iter().map(|s| json!({"id": s.id(), "label": s.label()})).collect::<Vec<_>>(),
-                "database": Database::ALL.iter().map(|d| d.id()).collect::<Vec<_>>(),
+                "database": Database::ALL.iter().map(|d| json!({"id": d.id(), "label": match d {
+                    Database::Sqlite => "SQLite",
+                    Database::Mysql => "MySQL",
+                    Database::Mariadb => "MariaDB",
+                    Database::Pgsql => "PostgreSQL (pgsql)",
+                    Database::Sqlsrv => "SQL Server (sqlsrv)",
+                }})).collect::<Vec<_>>(),
+                "ui": [
+                    {"id": "off", "label": "Aucun (squelette seul)"},
+                    {"id": "none", "label": "Site sans kit (vous apportez vos styles)"},
+                    {"id": "css", "label": "CSS pur (design kit)"},
+                    {"id": "starwind", "label": "Tailwind + Starwind"},
+                ],
                 "site_langs": site_langs(),
             }
         },
         {
             "id": "wagtail", "label": Framework::Wagtail.label(), "tool": Framework::Wagtail.official_tool(),
             "description": "CMS Django : venv Python, `pip install wagtail`, `wagtail start`, migrations, check et tests.",
-            "options": {"site_langs": site_langs()}
+            "options": {
+                "database": crate::scaffold::wagtail::WagtailDb::ALL.iter().map(|d| json!({"id": d.id(), "label": match d {
+                    crate::scaffold::wagtail::WagtailDb::Sqlite => "SQLite",
+                    crate::scaffold::wagtail::WagtailDb::Postgres => "PostgreSQL",
+                    crate::scaffold::wagtail::WagtailDb::Mysql => "MySQL",
+                }})).collect::<Vec<_>>(),
+                "ui": [
+                    {"id": "off", "label": "Aucun (squelette seul)"},
+                    {"id": "none", "label": "Site sans kit (vous apportez vos styles)"},
+                    {"id": "css", "label": "CSS pur (design kit)"},
+                    {"id": "starwind", "label": "Tailwind + Starwind"},
+                ],
+                "site_langs": site_langs(),
+            }
         },
         {
             "id": "rust", "label": Framework::Rust.label(), "tool": Framework::Rust.official_tool(),
@@ -563,6 +603,42 @@ async fn api_job(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Re
     match st.jobs.get(&id) {
         Some(j) => Json(j.summary()).into_response(),
         None => error(StatusCode::NOT_FOUND, "job introuvable"),
+    }
+}
+
+/// Téléchargement ZIP du projet généré (sans `node_modules`, `vendor`, `.venv`, bases ni secrets `.env`).
+async fn api_job_zip(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -> Response {
+    let Some(job) = st.jobs.get(&id) else {
+        return error(StatusCode::NOT_FOUND, "job introuvable");
+    };
+    if job.status() != JobStatus::Succeeded {
+        return error(
+            StatusCode::CONFLICT,
+            "le projet n'est téléchargeable qu'après une génération réussie",
+        );
+    }
+    let root = PathBuf::from(&job.target);
+    if !root.is_dir() {
+        return error(StatusCode::NOT_FOUND, "dossier du projet introuvable");
+    }
+    let name = job.name.clone();
+    let download_name = name.clone();
+    let packed = tokio::task::spawn_blocking(move || export::project_zip_bytes(&root, &name)).await;
+    match packed {
+        Ok(Ok((bytes, _n))) => {
+            let file = format!("{}.zip", download_name.replace(char::is_whitespace, "-"));
+            let mut res = axum::body::Body::from(bytes).into_response();
+            res.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/zip"),
+            );
+            if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{file}\"")) {
+                res.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+            }
+            res
+        }
+        Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")),
     }
 }
 
@@ -910,6 +986,7 @@ pub fn router(port: u16) -> Router {
         .route("/api/jobs/{id}", get(api_job))
         .route("/api/jobs/{id}/cancel", post(api_job_cancel))
         .route("/api/jobs/{id}/events", get(api_job_events))
+        .route("/api/jobs/{id}/zip", get(api_job_zip))
         .route("/api/projects", get(api_projects))
         .route("/api/projects/{name}/tasks/{task}", post(api_project_task))
         .route("/api/theme/check", post(api_theme_check))

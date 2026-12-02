@@ -10,13 +10,14 @@
 
 use alpharust::engine;
 use alpharust::scaffold::astro::{AstroOptions, PackageManager, Template, TsLevel};
-use alpharust::scaffold::laravel::{LaravelOptions, Starter};
+use alpharust::scaffold::laravel::{Database, LaravelOptions, Starter};
 use alpharust::scaffold::platform::{Db, UiKit};
 use alpharust::scaffold::theme::ThemeColors;
-use alpharust::scaffold::wagtail::WagtailOptions;
+use alpharust::scaffold::wagtail::{WagtailDb, WagtailOptions};
 use alpharust::scaffold::{self, Event, Framework, Options, Report, Request};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -152,6 +153,7 @@ fn astro_pipeline_runs_official_tool_then_layers_templates_then_verifies() {
             "layer",
             "design-kit",
             "site",
+            "smtp-env",
             "manifest",
             "check",
             "build",
@@ -982,4 +984,178 @@ fn e2e_astro_platform_postgres() {
     }
     assert!(read(&t.join("src/database/schemas/auth.schema.ts")).contains("pgTable"));
     assert!(!read(&t.join(".alpharust-project.json")).contains("://postgres:"));
+}
+
+/// MySQL réel : `ALPHARUST_E2E_MYSQL_URL=mysql://…/base` (la base `<base>_test` doit exister aussi).
+#[test]
+#[ignore = "génération réelle : ALPHARUST_E2E=1 cargo test --test generators -- --ignored"]
+fn e2e_astro_platform_mysql() {
+    let _g = lock();
+    let Ok(url) = std::env::var("ALPHARUST_E2E_MYSQL_URL") else {
+        eprintln!("ALPHARUST_E2E_MYSQL_URL absent : test MySQL ignoré");
+        return;
+    };
+    let mut req = Request::new(Framework::Astro, "e2e-mysql");
+    req.options = Options::Astro(AstroOptions {
+        database: Db::Mysql,
+        db_url: Some(url),
+        auth: true,
+        ..Default::default()
+    });
+    let Some((t, report, _keep)) = e2e(req) else {
+        return;
+    };
+    for id in ["auth-schema", "db-generate", "db-migrate", "test", "build"] {
+        step_ok(&report, id);
+    }
+    assert!(read(&t.join("src/database/schemas/auth.schema.ts")).contains("mysqlTable"));
+}
+
+#[test]
+#[ignore = "génération réelle : ALPHARUST_E2E=1 cargo test --test generators -- --ignored"]
+fn e2e_laravel_postgres() {
+    laravel_engine_e2e(
+        "e2elvp",
+        Database::Pgsql,
+        "ALPHARUST_E2E_PG_PASSWORD",
+        "5432",
+    );
+}
+
+#[test]
+#[ignore = "génération réelle : ALPHARUST_E2E=1 cargo test --test generators -- --ignored"]
+fn e2e_laravel_mysql() {
+    laravel_engine_e2e(
+        "e2elvm",
+        Database::Mysql,
+        "ALPHARUST_E2E_MYSQL_PASSWORD",
+        "3306",
+    );
+}
+
+fn laravel_engine_e2e(name: &str, db: Database, pw_var: &str, port: &str) {
+    let _g = lock();
+    let for_pg = port == "5432";
+    let ready = std::env::var(pw_var).is_ok()
+        || (for_pg && std::env::var("ALPHARUST_E2E_PG_URL").is_ok())
+        || (!for_pg && std::env::var("ALPHARUST_E2E_MYSQL_URL").is_ok());
+    if !ready {
+        eprintln!("{pw_var} / URL absents : test {name} ignoré");
+        return;
+    }
+    let pw = std::env::var(pw_var).unwrap_or_else(|_| {
+        if for_pg {
+            "postgres".into()
+        } else {
+            "root".into()
+        }
+    });
+    let mut req = Request::new(Framework::Laravel, name);
+    req.options = Options::Laravel(LaravelOptions {
+        database: db,
+        ui: true,
+        auth: true,
+        ..Default::default()
+    });
+    let Some((t, _report, _keep)) = e2e(req) else {
+        return;
+    };
+    let env = read(&t.join(".env"));
+    assert!(env.contains(&format!("DB_CONNECTION={}", db.id())), "{env}");
+    assert!(env.contains(&format!("DB_PORT={port}")), "{env}");
+    set_dotenv(&t.join(".env"), "DB_PASSWORD", &pw);
+    let status = Command::new("php")
+        .args(["artisan", "migrate", "--force"])
+        .current_dir(&t)
+        .status()
+        .expect("php artisan");
+    assert!(status.success(), "migrate {name} sur {} a échoué", db.id());
+}
+
+#[test]
+#[ignore = "génération réelle : ALPHARUST_E2E=1 cargo test --test generators -- --ignored"]
+fn e2e_wagtail_postgres() {
+    wagtail_engine_e2e(
+        "e2ewgp",
+        WagtailDb::Postgres,
+        "ALPHARUST_E2E_PG_PASSWORD",
+        "postgres",
+    );
+}
+
+#[test]
+#[ignore = "génération réelle : ALPHARUST_E2E=1 cargo test --test generators -- --ignored"]
+fn e2e_wagtail_mysql() {
+    wagtail_engine_e2e(
+        "e2ewgm",
+        WagtailDb::Mysql,
+        "ALPHARUST_E2E_MYSQL_PASSWORD",
+        "root",
+    );
+}
+
+fn wagtail_engine_e2e(name: &str, db: WagtailDb, pw_var: &str, user: &str) {
+    let _g = lock();
+    let for_pg = user == "postgres";
+    let ready = std::env::var(pw_var).is_ok()
+        || (for_pg && std::env::var("ALPHARUST_E2E_PG_URL").is_ok())
+        || (!for_pg && std::env::var("ALPHARUST_E2E_MYSQL_URL").is_ok());
+    if !ready {
+        eprintln!("{pw_var} / URL absents : test {name} ignoré");
+        return;
+    }
+    let pw = std::env::var(pw_var).unwrap_or_else(|_| {
+        if for_pg {
+            "postgres".into()
+        } else {
+            "root".into()
+        }
+    });
+    let mut req = Request::new(Framework::Wagtail, name);
+    req.options = Options::Wagtail(WagtailOptions {
+        database: db,
+        ui: true,
+        auth: true,
+        migrate: true,
+        ..Default::default()
+    });
+    let Some((t, _report, _keep)) = e2e(req) else {
+        return;
+    };
+    let env = read(&t.join(".env"));
+    assert!(
+        env.contains(&format!("DJANGO_DB_ENGINE={}", db.engine())),
+        "{env}"
+    );
+    set_dotenv(&t.join(".env"), "DJANGO_DB_PASSWORD", &pw);
+    set_dotenv(&t.join(".env"), "DJANGO_DB_USER", user);
+    let py = t.join(".venv/bin/python");
+    let status = Command::new(&py)
+        .args(["manage.py", "migrate", "--no-input"])
+        .current_dir(&t)
+        .status()
+        .expect("manage.py migrate");
+    assert!(status.success(), "migrate {name} sur {} a échoué", db.id());
+}
+
+fn set_dotenv(path: &Path, key: &str, value: &str) {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let line = format!("{key}={value}");
+    let mut found = false;
+    let mut out = String::new();
+    for l in text.lines() {
+        if l.starts_with(&format!("{key}=")) {
+            out.push_str(&line);
+            out.push('\n');
+            found = true;
+        } else {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    if !found {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    std::fs::write(path, out).unwrap();
 }

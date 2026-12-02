@@ -37,6 +37,15 @@ class ContactController extends Controller
             'email' => trans('site.ui.invalid_email'),
         ]);
         ContactMessage::create(['data' => $data]);
+@@if smtp@@
+        $to = env('SMTP_NOTIFY_EMAIL', env('MAIL_FROM_ADDRESS'));
+        if (is_string($to) && $to !== '') {
+            $mail = \App\Support\SiteMail::contactNotice(app()->getLocale(), config('app.name'), $data);
+            \Illuminate\Support\Facades\Mail::html($mail['html'], function ($message) use ($to, $mail) {
+                $message->to($to)->subject($mail['subject']);
+            });
+        }
+@@end@@
 
         return redirect(SiteData::href('/contact'))->with('status', 'sent');
     }

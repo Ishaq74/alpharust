@@ -20,4 +20,20 @@ export async function saveContactMessage(data: Record<string, string>): Promise<
   const line = JSON.stringify({ data, created_at: new Date().toISOString() });
   await appendFile(join(dir, 'contact-messages.jsonl'), `${line}\n`, 'utf8');
 @@end@@
+@@if smtp@@
+  const { getNotifyEmail, smtpConfigured } = await import('@lib/smtp/env');
+  const { contactNotice } = await import('@lib/smtp/templates');
+  const { sendEmail } = await import('@lib/smtp/send');
+  const to = getNotifyEmail();
+  if (smtpConfigured() && to) {
+    const locale = data.locale || data.lang || 'fr';
+    const site = process.env.SMTP_FROM_NAME || 'Site';
+    const fields: Record<string, string> = {};
+    for (const [k, v] of Object.entries(data)) {
+      if (k !== 'locale' && k !== 'lang' && v) fields[k] = v;
+    }
+    const mail = contactNotice({ locale, site, fields });
+    void sendEmail({ to, ...mail }).catch((err) => console.error('[smtp] contact', err));
+  }
+@@end@@
 }

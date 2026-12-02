@@ -7,17 +7,65 @@ use crate::generators::Vars;
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
+/// Moteurs officiels de Django : SQLite, PostgreSQL (`django.db.backends.postgresql`) et MySQL.
+/// Oracle (`django.db.backends.oracle`) n'est pas proposé : le client est lourd et rarement utile en dev.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WagtailDb {
+    #[default]
+    Sqlite,
+    Postgres,
+    Mysql,
+}
+
+impl WagtailDb {
+    pub const ALL: [WagtailDb; 3] = [WagtailDb::Sqlite, WagtailDb::Postgres, WagtailDb::Mysql];
+    pub fn id(self) -> &'static str {
+        match self {
+            WagtailDb::Sqlite => "sqlite",
+            WagtailDb::Postgres => "postgres",
+            WagtailDb::Mysql => "mysql",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_lowercase().as_str() {
+            "pg" | "pgsql" | "postgresql" => Some(WagtailDb::Postgres),
+            "mariadb" => Some(WagtailDb::Mysql),
+            other => Self::ALL.into_iter().find(|d| d.id() == other),
+        }
+    }
+    /// Paquet pip officiel du pilote (vide pour SQLite, déjà dans la bibliothèque standard).
+    pub fn pip_package(self) -> Option<&'static str> {
+        match self {
+            WagtailDb::Sqlite => None,
+            WagtailDb::Postgres => Some("psycopg[binary]"),
+            WagtailDb::Mysql => Some("mysqlclient"),
+        }
+    }
+    pub fn engine(self) -> &'static str {
+        match self {
+            WagtailDb::Sqlite => "django.db.backends.sqlite3",
+            WagtailDb::Postgres => "django.db.backends.postgresql",
+            WagtailDb::Mysql => "django.db.backends.mysql",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WagtailOptions {
     /// Paquets pip supplémentaires (ex. `psycopg[binary]`, `django-debug-toolbar`).
     pub packages: Vec<String>,
+    /// Base de données Django (`--db sqlite|postgres|mysql`).
+    pub database: WagtailDb,
     /// `manage.py migrate` après la création.
     pub migrate: bool,
     /// Catalogue de composants du design kit partagé (application Django `ds`, balises `{% ds_… %}`, `/components/`).
     pub ui: bool,
     /// Kit Tailwind + Starwind (`--ui starwind`), compilé par la CLI autonome de Tailwind.
     pub starwind: bool,
+    /// Catalogue de composants (`--ui css|starwind`). `--ui none` : site sans kit (vous apportez vos styles).
+    pub kit: bool,
     /// Palette de marque (exige `ui`) : même `themes/theme.css` qu'Astro, donc même rendu.
     pub theme: Option<super::theme::ThemeColors>,
     /// Comptes du site (exige `ui`) : authentification Django, pages connexion / inscription / compte du site.
@@ -32,9 +80,11 @@ impl Default for WagtailOptions {
     fn default() -> Self {
         Self {
             packages: vec![],
+            database: WagtailDb::Sqlite,
             migrate: true,
             ui: false,
             starwind: false,
+            kit: true,
             theme: None,
             auth: false,
             icons: None,
@@ -60,7 +110,7 @@ impl WagtailOptions {
             }
         }
         if (self.auth || self.icons.is_some() || !self.langs.is_empty()) && !self.ui {
-            bail!("--auth, --icons et --langs s'appliquent au site vitrine : ajoutez --ui css ou --ui starwind");
+            bail!("--auth, --icons et --langs s'appliquent au site vitrine : ajoutez --ui none, --ui css ou --ui starwind");
         }
         super::site::validate(&self.langs)?;
         if let Some(set) = &self.icons {
@@ -71,7 +121,7 @@ impl WagtailOptions {
             }
         }
         if self.theme.is_some() && !self.ui {
-            bail!("--theme-* s'applique au design kit : ajoutez --ui css ou --ui starwind");
+            bail!("--theme-* s'applique au site vitrine : ajoutez --ui none, --ui css ou --ui starwind");
         }
         if let Some(t) = &self.theme {
             t.validate()?;
@@ -148,6 +198,15 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
         "install".into(),
         super::pins::WAGTAIL_PIP.into(),
     ];
+    if let Some(drv) = o.database.pip_package() {
+        if !o
+            .packages
+            .iter()
+            .any(|p| p.starts_with(drv.split('[').next().unwrap_or(drv)))
+        {
+            pip.push(drv.to_string());
+        }
+    }
     pip.extend(o.packages.iter().cloned());
     steps.push(Step::run(
         "pip-wagtail",
@@ -165,12 +224,21 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
             Cwd::Project,
         ),
     ));
-    if !o.packages.is_empty() {
+    let mut req_pkgs = o.packages.clone();
+    if let Some(drv) = o.database.pip_package() {
+        if !req_pkgs
+            .iter()
+            .any(|p| p.starts_with(drv.split('[').next().unwrap_or(drv)))
+        {
+            req_pkgs.push(drv.to_string());
+        }
+    }
+    if !req_pkgs.is_empty() {
         steps.push(Step::internal(
             "requirements",
             Phase::Configure,
             "Ajouter les paquets supplémentaires à requirements.txt",
-            Internal::Requirements(o.packages.clone()),
+            Internal::Requirements(req_pkgs),
         ));
     }
     steps.push(Step::run(
@@ -188,13 +256,11 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
         Phase::Layer,
         "Appliquer la couche AlphaRust (config qualité, docs, tests, .gitignore)",
         Internal::Layer(if o.ui {
-            let mut v = vec![
-                "common",
-                "wagtail",
-                "ui-django",
-                "wagtail-ds",
-                "site-wagtail",
-            ];
+            let mut v = vec!["common", "wagtail"];
+            if o.kit {
+                v.extend(["ui-django", "wagtail-ds"]);
+            }
+            v.push("site-wagtail");
             if o.starwind {
                 v.push("wagtail-starwind");
             }
@@ -203,24 +269,13 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
             vec!["common", "wagtail"]
         }),
     ));
-    if o.ui {
+    if o.ui && o.kit {
         steps.push(Step::internal(
             "design-kit",
             Phase::Layer,
             "Copier le design kit (ds/static/ds)",
             Internal::DesignKit(DesignTarget::Wagtail),
         ));
-        if let Some(set) = o.icons.as_ref().filter(|s| s.as_str() != "mdi") {
-            steps.push(super::site_icons_step(set));
-        }
-        if let Some(t) = &o.theme {
-            steps.push(Step::internal(
-                "theme",
-                Phase::Layer,
-                "Écrire la palette de marque (ds/static/ds/css/themes/theme.css, contrôle WCAG)",
-                Internal::DesignTheme(t.clone(), DesignTarget::Wagtail),
-            ));
-        }
         steps.push(Step::internal(
             "design-wire",
             Phase::Configure,
@@ -235,21 +290,44 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
                 Cmd::new(&py, &["manage.py", "ds_bundle"], Cwd::Project),
             ));
         }
+    }
+    if o.ui {
+        if let Some(set) = o.icons.as_ref().filter(|s| s.as_str() != "mdi") {
+            steps.push(super::site_icons_step(set));
+        }
+        // Avant la compilation Tailwind : input.css importe themes/theme.css, et la CLI
+        // autonome fige la feuille (contrairement à Vite côté Laravel, qui lit le thème au build).
+        if let Some(t) = &o.theme {
+            steps.push(Step::internal(
+                "theme",
+                Phase::Layer,
+                "Écrire la palette de marque (thème du site, contrôle WCAG)",
+                Internal::DesignTheme(t.clone(), DesignTarget::Wagtail),
+            ));
+        }
+    }
+    if o.ui && o.kit && o.starwind {
+        steps.push(Step::internal(
+            "tailwind",
+            Phase::Install,
+            "Compiler le kit Starwind (CLI autonome Tailwind : tailwind/input.css → static/css/tailwind.css)",
+            Internal::TailwindStandalone,
+        ));
+    }
+    if o.ui {
         steps.push(Step::internal(
             "compilemessages",
             Phase::Configure,
             "Compiler les traductions du site (layout/locale/<langue>/LC_MESSAGES/django.po -> django.mo)",
             Internal::CompileMessages,
         ));
-        if o.starwind {
-            steps.push(Step::internal(
-                "tailwind",
-                Phase::Install,
-                "Compiler le kit Starwind (CLI autonome Tailwind : tailwind/input.css → static/css/tailwind.css)",
-                Internal::TailwindStandalone,
-            ));
-        }
     }
+    steps.push(Step::internal(
+        "db-env",
+        Phase::Configure,
+        &format!("Base de données : {} (.env et settings)", o.database.id()),
+        Internal::WagtailEnv(o.database),
+    ));
     if o.ui {
         // Migrations des applications du site (layout, site_settings, flex, service, blog, contact, home) :
         // générées par Django pour la version de Wagtail installée.
@@ -265,19 +343,29 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
         ));
     }
     if o.migrate {
-        steps.push(Step::run(
+        let mig = Step::run(
             "migrate",
             Phase::Configure,
             "Migrer la base (manage.py migrate)",
             Cmd::new(&py, &["manage.py", "migrate", "--no-input"], Cwd::Project),
-        ));
+        );
+        steps.push(if o.database == WagtailDb::Sqlite {
+            mig
+        } else {
+            mig.soft()
+        });
         if o.ui {
-            steps.push(Step::run(
+            let seed = Step::run(
                 "seed-site",
                 Phase::Configure,
                 "Créer les pages, menus et réglages du site (manage.py seed_site)",
                 Cmd::new(&py, &["manage.py", "seed_site"], Cwd::Project),
-            ));
+            );
+            steps.push(if o.database == WagtailDb::Sqlite {
+                seed
+            } else {
+                seed.soft()
+            });
         }
     }
     steps.push(Step::internal(
@@ -285,6 +373,12 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
         Phase::Configure,
         "Figer les versions installées (requirements-lock.txt)",
         Internal::Freeze,
+    ));
+    steps.push(Step::internal(
+        "smtp-env",
+        Phase::Configure,
+        "Configurer le courrier SMTP (.env)",
+        Internal::SmtpEnv,
     ));
     steps.push(Step::internal(
         "manifest",
@@ -360,8 +454,10 @@ mod tests {
                 "start",
                 "pip-requirements",
                 "layer",
+                "db-env",
                 "migrate",
                 "freeze",
+                "smtp-env",
                 "manifest",
                 "check",
                 "migrations",
@@ -409,6 +505,7 @@ mod tests {
         let o = WagtailOptions {
             ui: true,
             starwind: true,
+            theme: Some(crate::scaffold::theme::ThemeColors::default()),
             ..Default::default()
         };
         let mut r = Request::new(Framework::Wagtail, "x");
@@ -425,7 +522,12 @@ mod tests {
             .iter()
             .position(|s| s.id == "tailwind")
             .expect("étape CLI Tailwind");
+        let theme = s.iter().position(|s| s.id == "theme").expect("étape thème");
         assert!(tw > s.iter().position(|s| s.id == "design-kit").unwrap());
+        assert!(
+            tw > theme,
+            "la palette doit être écrite avant la compilation Tailwind"
+        );
         let css = WagtailOptions {
             ui: true,
             ..Default::default()

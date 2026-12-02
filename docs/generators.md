@@ -67,7 +67,12 @@ Les briques plateforme sont détaillées dans [`platform.md`](platform.md).
 | `--icons` | jeu d'icônes Iconify du site (MDI par défaut, `lucide`, tout jeu Iconify) ; exige `--ui` |
 | `--langs` | langues du site vitrine : `fr,en,es,ar` (défaut `fr,en`, français obligatoire) ; exige `--ui` |
 
-Wagtail : `--package` (paquets pip en plus), `--no-migrate`, `--ui css|starwind` (application `ds` : balises `{% ds_* %}`, page `/components/`, feuille unique `ds.bundle.css` produite par `manage.py ds_bundle` en CSS pur, `settings/production.py` durci, site vitrine dans les langues de `--langs` ; Starwind compilé par la CLI autonome Tailwind), `--auth` (authentification Django), `--icons <jeu>`, `--langs fr,en,es,ar`. Rust : `--kind bin|lib`, `--edition`, `--dep`.
+Wagtail : `--package` (paquets pip en plus), `--no-migrate`, `--db sqlite|postgres|mysql` (pilotes officiels `psycopg[binary]` et `mysqlclient` ; Oracle n'est pas proposé, client trop lourd), `--ui none|css|starwind` (`none` = site sans kit ; `css`/`starwind` : application `ds`, page `/components/`, `ds.bundle.css` / CLI Tailwind), `--auth` (authentification Django, y compris avec `--ui none`), `--icons <jeu>`, `--langs fr,en,es,ar`, `--smtp` (comme Laravel et Astro). Rust : `--kind bin|lib`, `--edition`, `--dep`.
+
+### Ajouter un moteur de base ou un kit de design
+
+* **Base** : déclarer le moteur dans l'énumération officielle du framework (`Db`, `Database`, `WagtailDb`), son `parse`/`id`, le pilote officiel (Drizzle `mysql2` / `@libsql/client`, Laravel `mariadb`/`sqlsrv`, Django `ENGINE`), les drapeaux de templates, l'exemple `.env` et, pour Astro, un schéma Drizzle dans `templates/layers/platform`. Puis le proposer dans la CLI, l'assistant et `framework_schema()` de la GUI.
+* **Kit** : une valeur de `--ui` (comme `css` ou `starwind`) plus une couche dans `templates/layers` ; `--ui none` doit continuer à produire le site vitrine et à accepter `--auth`, `--langs`, `--icons` et `--theme-*`.
 
 ## Contrôles et garde-fous
 

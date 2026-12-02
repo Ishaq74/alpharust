@@ -125,6 +125,51 @@ msgstr "جميع الحقول إلزامية."
 msgid "Une erreur est survenue, réessayez."
 msgstr "حدث خطأ، يُرجى المحاولة مرة أخرى."
 
+msgid "Mot de passe oublié ?"
+msgstr "هل نسيت كلمة المرور؟"
+
+msgid "Indiquez votre e-mail : nous vous enverrons un lien de réinitialisation."
+msgstr "أدخل بريدك الإلكتروني وسنرسل لك رابط إعادة التعيين."
+
+msgid "Envoyer le lien"
+msgstr "إرسال الرابط"
+
+msgid "Si un compte existe pour cette adresse, un e-mail vient de partir."
+msgstr "إذا كان هناك حساب بهذا العنوان، فقد أُرسلت رسالة للتو."
+
+msgid "Nouveau mot de passe"
+msgstr "كلمة مرور جديدة"
+
+msgid "Choisissez un mot de passe d’au moins 8 caractères."
+msgstr "اختر كلمة مرور من 8 أحرف على الأقل."
+
+msgid "Enregistrer le mot de passe"
+msgstr "حفظ كلمة المرور"
+
+msgid "Votre mot de passe a été mis à jour. Vous pouvez vous connecter."
+msgstr "تم تحديث كلمة المرور. يمكنك تسجيل الدخول."
+
+msgid "Vérifiez votre e-mail"
+msgstr "أكّد بريدك الإلكتروني"
+
+msgid "Nous vous avons envoyé un lien de confirmation. Consultez votre boîte de réception."
+msgstr "أرسلنا إليك رابط تأكيد. يُرجى التحقق من صندوق الوارد."
+
+msgid "Renvoyer l’e-mail"
+msgstr "إعادة إرسال الرسالة"
+
+msgid "Un nouveau lien de confirmation a été envoyé."
+msgstr "تم إرسال رابط تأكيد جديد."
+
+msgid "Votre adresse e-mail est confirmée."
+msgstr "تم تأكيد عنوان بريدك الإلكتروني."
+
+msgid "Confirmer le mot de passe"
+msgstr "تأكيد كلمة المرور"
+
+msgid "Confirmez votre e-mail avant de vous connecter."
+msgstr "يُرجى تأكيد بريدك الإلكتروني قبل تسجيل الدخول."
+
 msgid "Nouveau message depuis le site"
 msgstr "رسالة جديدة من الموقع"
 

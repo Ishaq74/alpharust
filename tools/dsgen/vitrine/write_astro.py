@@ -96,7 +96,7 @@ type Data = {
 type AuthField = { name: string; type: string; autocomplete: string };
 const all = raw as unknown as {
   default: string;
-  auth: { routes: Record<'sign_in' | 'sign_up' | 'account', string>; fields: Record<string, AuthField[]>; passwordMin: number };
+  auth: { routes: Record<'sign_in' | 'sign_up' | 'account' | 'forgot' | 'reset' | 'verify', string>; fields: Record<string, AuthField[]>; passwordMin: number };
 };
 // Une langue = un fichier src/data/locales/<langue>.json (langues choisies à la génération : --langs).
 const files = import.meta.glob<Data>('../data/locales/*.json', { eager: true, import: 'default' });
@@ -297,18 +297,20 @@ export async function getSite(pathname: string, user?: SiteUser): Promise<Site> 
   };
 }
 
-export type AuthKind = 'sign_in' | 'sign_up';
-export type AuthState = { error?: string | null; values?: Record<string, string> };
+export type AuthKind = 'sign_in' | 'sign_up' | 'forgot' | 'reset' | 'verify';
+export type AuthState = { error?: string | null; notice?: string | null; values?: Record<string, string> };
 
-/** Pages connexion / inscription (mêmes données que Laravel et Wagtail) ; le mot de passe n'est jamais ré-affiché. */
+/** Pages connexion / inscription / mot de passe / vérification (mêmes données que Laravel et Wagtail) ; le mot de passe n'est jamais ré-affiché. */
 export function authPage(kind: AuthKind, state: AuthState = {}, locale = DEFAULT_LOCALE) {
   const ui = data(locale).ui;
-  const other: AuthKind = kind === 'sign_in' ? 'sign_up' : 'sign_in';
+  const other: AuthKind = kind === 'sign_up' ? 'sign_in' : 'sign_up';
+  const backToSignIn = kind === 'forgot' || kind === 'reset' || kind === 'verify';
   return {
     title: ui[kind],
     lead: ui[`${kind}_lead`],
-    submit: ui[`${kind}_submit`],
+    submit: kind === 'verify' ? ui.verify_resend : ui[`${kind}_submit`],
     error: state.error ?? null,
+    notice: state.notice ?? null,
     action: href(all.auth.routes[kind], locale),
     fields: all.auth.fields[kind].map((f) => ({
       ...f,
@@ -316,9 +318,12 @@ export function authPage(kind: AuthKind, state: AuthState = {}, locale = DEFAULT
       label: ui[`field_${f.name}`],
       value: f.type === 'password' ? '' : (state.values?.[f.name] ?? ''),
     })),
-    alt_text: ui[kind === 'sign_in' ? 'no_account' : 'have_account'],
-    alt_label: ui[other],
-    alt_url: href(all.auth.routes[other], locale),
+    token: state.values?.token ?? '',
+    forgot_url: kind === 'sign_in' ? href(all.auth.routes.forgot, locale) : '',
+    forgot_label: kind === 'sign_in' ? ui.forgot : '',
+    alt_text: backToSignIn ? ui.have_account : ui[kind === 'sign_in' ? 'no_account' : 'have_account'],
+    alt_label: backToSignIn ? ui.sign_in : ui[other],
+    alt_url: href(all.auth.routes[backToSignIn ? 'sign_in' : other], locale),
   };
 }
 
@@ -333,8 +338,9 @@ export function validateAuth(kind: AuthKind, values: Record<string, string>, loc
   const ui = data(locale).ui;
   const v = (k: string) => (values[k] ?? '').trim();
   if (all.auth.fields[kind].some((f) => !v(f.name))) return ui.err_required;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('email'))) return ui.invalid_email;
-  if (kind === 'sign_up' && (values.password ?? '').length < all.auth.passwordMin) return ui.err_password;
+  if (kind !== 'reset' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('email'))) return ui.invalid_email;
+  if ((kind === 'sign_up' || kind === 'reset') && (values.password ?? '').length < all.auth.passwordMin) return ui.err_password;
+  if (kind === 'reset' && values.password !== values.password_confirm) return ui.err_password;
   return null;
 }
 
@@ -432,6 +438,22 @@ export async function saveContactMessage(data: Record<string, string>): Promise<
   await mkdir(dir, { recursive: true });
   const line = JSON.stringify({ data, created_at: new Date().toISOString() });
   await appendFile(join(dir, 'contact-messages.jsonl'), `${line}\\n`, 'utf8');
+@@end@@
+@@if smtp@@
+  const { getNotifyEmail, smtpConfigured } = await import('@lib/smtp/env');
+  const { contactNotice } = await import('@lib/smtp/templates');
+  const { sendEmail } = await import('@lib/smtp/send');
+  const to = getNotifyEmail();
+  if (smtpConfigured() && to) {
+    const locale = data.locale || data.lang || 'fr';
+    const site = process.env.SMTP_FROM_NAME || 'Site';
+    const fields: Record<string, string> = {};
+    for (const [k, v] of Object.entries(data)) {
+      if (k !== 'locale' && k !== 'lang' && v) fields[k] = v;
+    }
+    const mail = contactNotice({ locale, site, fields });
+    void sendEmail({ to, ...mail }).catch((err) => console.error('[smtp] contact', err));
+  }
 @@end@@
 }
 """
@@ -716,11 +738,12 @@ function errorKey(err: unknown, fallback: string): string {
     if (code.includes('PASSWORD_TOO_SHORT')) return 'err_password';
     if (code.includes('INVALID_EMAIL_OR_PASSWORD') || code.includes('INVALID_PASSWORD')) return 'err_credentials';
     if (code.includes('INVALID_EMAIL')) return 'invalid_email';
+    if (code.includes('EMAIL_NOT_VERIFIED')) return 'err_unverified';
   }
   return fallback;
 }
 
-export type AuthResult = { response?: Response; error?: string };
+export type AuthResult = { response?: Response; error?: string; notice?: string };
 
 export async function signIn(astro: AstroGlobal, values: Record<string, string>, next: string): Promise<AuthResult> {
   try {
@@ -738,7 +761,7 @@ export async function signIn(astro: AstroGlobal, values: Record<string, string>,
 export async function signUp(astro: AstroGlobal, values: Record<string, string>, next: string): Promise<AuthResult> {
   try {
     const { headers } = await auth.api.signUpEmail({
-      body: { name: values.name.trim(), email: values.email.trim(), password: values.password },
+      body: { name: values.name.trim(), email: values.email.trim(), password: values.password, callbackURL: next },
       headers: astro.request.headers,
       returnHeaders: true,
     });
@@ -746,6 +769,42 @@ export async function signUp(astro: AstroGlobal, values: Record<string, string>,
   } catch (err) {
     return { error: errorKey(err, 'err_generic') };
   }
+}
+
+export async function requestReset(astro: AstroGlobal, values: Record<string, string>, redirectTo: string): Promise<AuthResult> {
+  try {
+    await auth.api.requestPasswordReset({
+      body: { email: values.email.trim(), redirectTo },
+      headers: astro.request.headers,
+    });
+  } catch {
+    // Même message si le compte n'existe pas (on ne révèle pas l'existence d'une adresse).
+  }
+  return { notice: 'forgot_sent' };
+}
+
+export async function resetPassword(astro: AstroGlobal, values: Record<string, string>, next: string): Promise<AuthResult> {
+  try {
+    await auth.api.resetPassword({
+      body: { newPassword: values.password, token: values.token },
+      headers: astro.request.headers,
+    });
+    return { response: redirect(`${next}?reset=1`) };
+  } catch (err) {
+    return { error: errorKey(err, 'err_generic') };
+  }
+}
+
+export async function resendVerification(astro: AstroGlobal, values: Record<string, string>, callbackURL: string): Promise<AuthResult> {
+  try {
+    await auth.api.sendVerificationEmail({
+      body: { email: values.email.trim(), callbackURL },
+      headers: astro.request.headers,
+    });
+  } catch {
+    // idem : pas de fuite sur l'existence du compte
+  }
+  return { notice: 'verify_sent' };
 }
 
 export async function signOut(astro: AstroGlobal, next: string): Promise<Response> {
@@ -759,10 +818,30 @@ export async function signOut(astro: AstroGlobal, next: string): Promise<Respons
 """)
 
 
+AUTH_FN = {
+    'sign_in': ('signIn', 'AUTH_ROUTES.account'),
+    'sign_up': ('signUp', 'AUTH_ROUTES.verify'),
+    'forgot': ('requestReset', 'AUTH_ROUTES.reset'),
+    'reset': ('resetPassword', 'AUTH_ROUTES.sign_in'),
+    'verify': ('resendVerification', 'AUTH_ROUTES.verify'),
+}
+
 def auth_page(cat, kind, locale='fr'):
     r = Astro(cat)
     body = r.nodes(TPL.AUTH_FORM)
-    fn = 'signIn' if kind == 'sign_in' else 'signUp'
+    fn, nxt = AUTH_FN[kind]
+    extra = ''
+    notice_get = ''
+    values_extra = ''
+    redirect_on_user = "if (Astro.locals.user) return Astro.redirect(href(AUTH_ROUTES.account, locale));"
+    if kind == 'reset':
+        extra = "const token = Astro.url.searchParams.get('token') ?? '';\n"
+        values_extra = "if (token) values.token = values.token || token;"
+    if kind == 'verify':
+        notice_get = "if (Astro.url.searchParams.get('ok') === '1') state = { notice: uiText('verify_ok', locale) };\nif (Astro.url.searchParams.get('sent') === '1') state = { notice: uiText('verify_sent', locale) };\n"
+        redirect_on_user = ''
+    if kind == 'sign_in':
+        notice_get = "if (Astro.url.searchParams.get('reset') === '1') state = { notice: uiText('reset_done', locale) };\n"
     return lang_meta(locale, '&auth') + f"""---
 {HEAD}{r.imports()}
 import BaseLayout from '@layouts/BaseLayout.astro';
@@ -772,19 +851,22 @@ import {{ {fn} }} from '@lib/site-auth';
 // Formulaire traité côté serveur (Better Auth) ; Astro vérifie l'origine des POST (security.checkOrigin).
 export const prerender = false;
 const locale = '{locale}';
-if (Astro.locals.user) return Astro.redirect(href(AUTH_ROUTES.account, locale));
+{redirect_on_user}
 let state: AuthState = {{}};
-if (Astro.request.method === 'POST') {{
+{extra}{notice_get}if (Astro.request.method === 'POST') {{
   const form = await Astro.request.formData();
   const values = Object.fromEntries([...form.entries()].map(([k, v]) => [k, String(v)]));
+  {values_extra}
   let error = validateAuth('{kind}', values, locale);
+  let notice: string | null = null;
   if (!error) {{
-    const result = await {fn}(Astro, values, href(AUTH_ROUTES.account, locale));
+    const result = await {fn}(Astro, values, href({nxt}, locale));
     if (result.response) return result.response;
-    error = uiText(result.error ?? 'err_generic', locale);
+    if (result.notice) notice = uiText(result.notice, locale);
+    else error = uiText(result.error ?? 'err_generic', locale);
   }}
-  state = {{ error, values }};
-  Astro.response.status = 422;
+  state = {{ error, notice, values }};
+  if (error) Astro.response.status = 422;
 }}
 const page = authPage('{kind}', state, locale);
 const site = await getSite(Astro.url.pathname, Astro.locals.user);
@@ -910,6 +992,9 @@ def files(cat, css):
             # Comptes (--auth) : remplacent les pages de la couche astro par celles du site.
             f'{d}auth/sign-in.astro.tpl': auth_page(cat, 'sign_in', loc),
             f'{d}auth/sign-up.astro.tpl': auth_page(cat, 'sign_up', loc),
+            f'{d}auth/forgot.astro.tpl': auth_page(cat, 'forgot', loc),
+            f'{d}auth/reset.astro.tpl': auth_page(cat, 'reset', loc),
+            f'{d}auth/verify.astro.tpl': auth_page(cat, 'verify', loc),
             f'{d}auth/dashboard.astro.tpl': account_page(cat, loc),
         })
     for t, nodes in TPL.SECTIONS.items():
