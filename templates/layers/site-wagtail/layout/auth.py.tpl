@@ -14,7 +14,7 @@ from django.utils.translation import gettext
 
 from layout.context_processors import AUTH_ROUTES, UI, localize
 
-AUTH_FIELDS = {'sign_in': [('email', 'email', 'email'), ('password', 'password', 'current-password')], 'sign_up': [('name', 'text', 'name'), ('email', 'email', 'email'), ('password', 'password', 'new-password')]}
+AUTH_FIELDS = {'sign_in': [('email', 'email', 'email'), ('password', 'password', 'current-password')], 'sign_up': [('name', 'text', 'name'), ('email', 'email', 'email'), ('password', 'password', 'new-password')], 'forgot': [('email', 'email', 'email')], 'reset': [('password', 'password', 'new-password'), ('password_confirm', 'password', 'new-password')], 'verify': [('email', 'email', 'email')]}
 PASSWORD_MIN = 8
 EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 

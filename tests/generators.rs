@@ -152,6 +152,7 @@ fn astro_pipeline_runs_official_tool_then_layers_templates_then_verifies() {
             "layer",
             "design-kit",
             "site",
+            "smtp-env",
             "manifest",
             "check",
             "build",

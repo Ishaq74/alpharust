@@ -51,7 +51,7 @@ type Data = {
 type AuthField = { name: string; type: string; autocomplete: string };
 const all = raw as unknown as {
   default: string;
-  auth: { routes: Record<'sign_in' | 'sign_up' | 'account', string>; fields: Record<string, AuthField[]>; passwordMin: number };
+  auth: { routes: Record<'sign_in' | 'sign_up' | 'account' | 'forgot' | 'reset' | 'verify', string>; fields: Record<string, AuthField[]>; passwordMin: number };
 };
 // Une langue = un fichier src/data/locales/<langue>.json (langues choisies à la génération : --langs).
 const files = import.meta.glob<Data>('../data/locales/*.json', { eager: true, import: 'default' });
@@ -252,18 +252,20 @@ export async function getSite(pathname: string, user?: SiteUser): Promise<Site> 
   };
 }
 
-export type AuthKind = 'sign_in' | 'sign_up';
-export type AuthState = { error?: string | null; values?: Record<string, string> };
+export type AuthKind = 'sign_in' | 'sign_up' | 'forgot' | 'reset' | 'verify';
+export type AuthState = { error?: string | null; notice?: string | null; values?: Record<string, string> };
 
-/** Pages connexion / inscription (mêmes données que Laravel et Wagtail) ; le mot de passe n'est jamais ré-affiché. */
+/** Pages connexion / inscription / mot de passe / vérification (mêmes données que Laravel et Wagtail) ; le mot de passe n'est jamais ré-affiché. */
 export function authPage(kind: AuthKind, state: AuthState = {}, locale = DEFAULT_LOCALE) {
   const ui = data(locale).ui;
-  const other: AuthKind = kind === 'sign_in' ? 'sign_up' : 'sign_in';
+  const other: AuthKind = kind === 'sign_up' ? 'sign_in' : 'sign_up';
+  const backToSignIn = kind === 'forgot' || kind === 'reset' || kind === 'verify';
   return {
     title: ui[kind],
     lead: ui[`${kind}_lead`],
-    submit: ui[`${kind}_submit`],
+    submit: kind === 'verify' ? ui.verify_resend : ui[`${kind}_submit`],
     error: state.error ?? null,
+    notice: state.notice ?? null,
     action: href(all.auth.routes[kind], locale),
     fields: all.auth.fields[kind].map((f) => ({
       ...f,
@@ -271,9 +273,11 @@ export function authPage(kind: AuthKind, state: AuthState = {}, locale = DEFAULT
       label: ui[`field_${f.name}`],
       value: f.type === 'password' ? '' : (state.values?.[f.name] ?? ''),
     })),
-    alt_text: ui[kind === 'sign_in' ? 'no_account' : 'have_account'],
-    alt_label: ui[other],
-    alt_url: href(all.auth.routes[other], locale),
+    forgot_url: kind === 'sign_in' ? href(all.auth.routes.forgot, locale) : '',
+    forgot_label: kind === 'sign_in' ? ui.forgot : '',
+    alt_text: backToSignIn ? ui.have_account : ui[kind === 'sign_in' ? 'no_account' : 'have_account'],
+    alt_label: backToSignIn ? ui.sign_in : ui[other],
+    alt_url: href(all.auth.routes[backToSignIn ? 'sign_in' : other], locale),
   };
 }
 
@@ -288,8 +292,9 @@ export function validateAuth(kind: AuthKind, values: Record<string, string>, loc
   const ui = data(locale).ui;
   const v = (k: string) => (values[k] ?? '').trim();
   if (all.auth.fields[kind].some((f) => !v(f.name))) return ui.err_required;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('email'))) return ui.invalid_email;
-  if (kind === 'sign_up' && (values.password ?? '').length < all.auth.passwordMin) return ui.err_password;
+  if (kind !== 'reset' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('email'))) return ui.invalid_email;
+  if ((kind === 'sign_up' || kind === 'reset') && (values.password ?? '').length < all.auth.passwordMin) return ui.err_password;
+  if (kind === 'reset' && values.password !== values.password_confirm) return ui.err_password;
   return null;
 }
 

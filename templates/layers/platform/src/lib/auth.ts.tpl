@@ -17,6 +17,11 @@ import {
 @@end@@
 import { getLazyDrizzle, schema } from '@database/drizzle';
 import { logAuditEvent, extractIp, type AuditAction } from '@lib/audit';
+@@if smtp@@
+import { sendEmail } from '@lib/smtp/send';
+import { resetPassword, verifyEmail } from '@lib/smtp/templates';
+@@end@@
+
 
 /** Chemins Better Auth journalisés → action d'audit. */
 const AUDITED: Record<string, { action: AuditAction; resource: string }> = {
@@ -70,9 +75,28 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 8,
-    // Mettre AUTH_REQUIRE_EMAIL_VERIFICATION=true une fois l'envoi d'e-mails configuré.
+    // AUTH_REQUIRE_EMAIL_VERIFICATION : true dès qu'un transport SMTP est configuré (Mailpit inclus).
     requireEmailVerification: process.env.AUTH_REQUIRE_EMAIL_VERIFICATION === 'true',
+@@if smtp@@
+    sendResetPassword: async ({ user, url }) => {
+      const locale = (user as { locale?: string }).locale || process.env.DEFAULT_LOCALE || 'fr';
+      const mail = resetPassword({ locale, site: process.env.SMTP_FROM_NAME || 'Site', url, userName: user.name || user.email });
+      // Ne pas await : Better Auth le déconseille pour ne pas bloquer la requête.
+      void sendEmail({ to: user.email, ...mail }).catch((err) => console.error('[smtp] reset', err));
+    },
+@@end@@
   },
+@@if smtp@@
+  emailVerification: {
+    sendOnSignUp: true,
+    autoSignInAfterVerification: true,
+    sendVerificationEmail: async ({ user, url }) => {
+      const locale = (user as { locale?: string }).locale || process.env.DEFAULT_LOCALE || 'fr';
+      const mail = verifyEmail({ locale, site: process.env.SMTP_FROM_NAME || 'Site', url, userName: user.name || user.email });
+      void sendEmail({ to: user.email, ...mail }).catch((err) => console.error('[smtp] verify', err));
+    },
+  },
+@@end@@
 @@if plugin_admin@@
   databaseHooks: {
     user: {
@@ -146,7 +170,18 @@ export const auth = betterAuth({
     organization({
       // Sans service d'e-mail, l'invitation est seulement journalisée (à remplacer par votre envoi).
       async sendInvitationEmail(data) {
+@@if smtp@@
+        const { contactNotice } = await import('@lib/smtp/templates');
+        // Invitation : on réutilise la mise en page courrier (lien dans le champ url).
+        const mail = contactNotice({
+          locale: process.env.DEFAULT_LOCALE || 'fr',
+          site: data.organization.name,
+          fields: { email: data.email, invitation: data.id },
+        });
+        void sendEmail({ to: data.email, ...mail }).catch((err) => console.error('[smtp] invite', err));
+@@else@@
         console.info(`[auth] Invitation ${data.id} pour ${data.email} dans ${data.organization.name}`);
+@@end@@
       },
     }),
 @@end@@

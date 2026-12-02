@@ -146,6 +146,7 @@ pub fn build_ctx(req: &Request, plan: &Plan) -> Ctx {
             ctx.flag("lib", o.kind == super::rust::CrateKind::Lib);
         }
     }
+    ctx.flag("smtp", req.effective_smtp().is_some());
     ctx
 }
 
@@ -391,6 +392,7 @@ fn run_internal(
         Internal::PackageScripts(scripts) => patch_package_scripts(target, scripts).map(Some),
         Internal::NpmAllowScripts(pkgs) => patch_allow_scripts(target, pkgs).map(Some),
         Internal::LaravelEnv(db) => patch_laravel_env(target, *db, &req.name).map(Some),
+        Internal::SmtpEnv => patch_smtp_env(target, req).map(Some),
         Internal::LaravelRoutes => patch_laravel_routes(target).map(Some),
         Internal::WriteManifest => write_manifest(req, target).map(|_| None),
         Internal::GitInit => git_init(target, cancel, on_line).map(Some),
@@ -914,6 +916,73 @@ pub fn patch_astro_site(target: &Path, url: &str) -> Result<String> {
     Ok(format!("site = {url}"))
 }
 
+/// Remplace ou ajoute chaque `CLÉ=valeur` du bloc SMTP (Laravel a déjà des `MAIL_*`).
+fn upsert_env_block(existing: &str, block: &str) -> String {
+    let mut lines: Vec<String> = if existing.is_empty() {
+        Vec::new()
+    } else {
+        existing.split('\n').map(str::to_string).collect()
+    };
+    // retire un éventuel saut de ligne final vide pour le recomposer ensuite
+    if lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    for raw in block.lines() {
+        if raw.starts_with('#') || raw.is_empty() || !raw.contains('=') {
+            if raw.starts_with('#') && !lines.iter().any(|l| l == raw) {
+                lines.push(raw.to_string());
+            }
+            continue;
+        }
+        let key = raw.split('=').next().unwrap();
+        if let Some(idx) = lines.iter().position(|l| l.starts_with(&format!("{key}="))) {
+            lines[idx] = raw.to_string();
+        } else {
+            lines.push(raw.to_string());
+        }
+    }
+    let mut out = lines.join("\n");
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+pub fn patch_smtp_env(target: &Path, req: &Request) -> Result<String> {
+    let Some(cfg) = req.effective_smtp() else {
+        return Ok("smtp désactivé".into());
+    };
+    let resolved = cfg.resolve()?;
+    let kind = match req.framework() {
+        crate::scaffold::Framework::Astro => super::smtp::EnvKind::Astro,
+        crate::scaffold::Framework::Laravel => super::smtp::EnvKind::Laravel,
+        crate::scaffold::Framework::Wagtail => super::smtp::EnvKind::Django,
+        crate::scaffold::Framework::Rust => return Ok("pas de courrier pour Rust".into()),
+    };
+    let block = resolved.env_block(kind, &req.name);
+    let mut touched = 0;
+    for file in [".env", ".env.example"] {
+        let path = target.join(file);
+        if !path.is_file() {
+            // Wagtail : seul .env.example peut exister au départ
+            if file == ".env.example" {
+                fs::write(&path, format!("{block}\n"))?;
+                touched += 1;
+            }
+            continue;
+        }
+        let text = upsert_env_block(&fs::read_to_string(&path)?, &block);
+        fs::write(&path, text)?;
+        touched += 1;
+    }
+    Ok(format!(
+        "{touched} fichier(s) .env : SMTP {} {}:{}",
+        resolved.preset.id(),
+        resolved.host,
+        resolved.port
+    ))
+}
+
 pub fn patch_laravel_env(target: &Path, db: Database, name: &str) -> Result<String> {
     let pkg = Vars::new(name)?.pkg;
     let (port, user) = match db {
@@ -1149,6 +1218,33 @@ fn lint(target: &Path, state: &mut State, on_line: &mut dyn FnMut(&str)) -> Resu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn smtp_env_upserts_official_keys_without_duplicating() {
+        use crate::scaffold::{smtp, Framework, Request};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".env"),
+            "APP_NAME=Demo\nMAIL_HOST=old.example\nMAIL_PORT=25\n",
+        )
+        .unwrap();
+        let mut req = Request::new(Framework::Laravel, "Demo");
+        req.smtp = Some(smtp::SmtpConfig {
+            preset: smtp::SmtpPreset::Mailpit,
+            ..smtp::SmtpConfig::default()
+        });
+        let msg = super::patch_smtp_env(dir.path(), &req).unwrap();
+        assert!(msg.contains("mailpit"), "{msg}");
+        let text = std::fs::read_to_string(dir.path().join(".env")).unwrap();
+        assert!(text.contains("MAIL_HOST=127.0.0.1"), "{text}");
+        assert!(text.contains("MAIL_PORT=1025"), "{text}");
+        assert_eq!(text.matches("MAIL_HOST=").count(), 1, "{text}");
+        assert!(text.contains("APP_NAME=Demo"), "{text}");
+        // second passage idempotent
+        super::patch_smtp_env(dir.path(), &req).unwrap();
+        let text2 = std::fs::read_to_string(dir.path().join(".env")).unwrap();
+        assert_eq!(text2.matches("MAIL_HOST=").count(), 1, "{text2}");
+    }
+
     #[test]
     fn every_tailwind_asset_has_a_pinned_checksum() {
         for asset in [

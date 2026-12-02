@@ -538,7 +538,10 @@ fn smtp_presets_are_accepted_and_custom_requires_a_host() {
         "--dry-run",
     ]));
     assert_ne!(code, 0);
-    assert!(err.contains("smtp-host") || err.contains("--smtp-host"), "{err}");
+    assert!(
+        err.contains("smtp-host") || err.contains("--smtp-host"),
+        "{err}"
+    );
     let (_, err, code) = text(&run(&[
         "generate",
         "rust",

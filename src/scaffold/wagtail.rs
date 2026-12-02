@@ -287,6 +287,12 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
         Internal::Freeze,
     ));
     steps.push(Step::internal(
+        "smtp-env",
+        Phase::Configure,
+        "Configurer le courrier SMTP (.env)",
+        Internal::SmtpEnv,
+    ));
+    steps.push(Step::internal(
         "manifest",
         Phase::Configure,
         "Écrire le manifeste du projet",
@@ -362,6 +368,7 @@ mod tests {
                 "layer",
                 "migrate",
                 "freeze",
+                "smtp-env",
                 "manifest",
                 "check",
                 "migrations",

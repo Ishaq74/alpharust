@@ -410,6 +410,12 @@ pub fn steps(req: &Request, o: &LaravelOptions) -> Vec<Step> {
         }
     }
     steps.push(Step::internal(
+        "smtp-env",
+        Phase::Configure,
+        "Configurer le courrier SMTP (.env)",
+        Internal::SmtpEnv,
+    ));
+    steps.push(Step::internal(
         "manifest",
         Phase::Configure,
         "Écrire le manifeste du projet",
@@ -536,8 +542,8 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "prepare", "create", "layer", "routes", "pint", "migrate", "seed", "manifest",
-                "test", "lint", "git"
+                "prepare", "create", "layer", "routes", "pint", "migrate", "seed", "smtp-env",
+                "manifest", "test", "lint", "git"
             ]
         );
         assert_eq!(display(&s, "test"), "php artisan test");

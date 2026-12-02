@@ -125,6 +125,51 @@ msgstr "All fields are required."
 msgid "Une erreur est survenue, réessayez."
 msgstr "Something went wrong, please try again."
 
+msgid "Mot de passe oublié ?"
+msgstr "Forgot your password?"
+
+msgid "Indiquez votre e-mail : nous vous enverrons un lien de réinitialisation."
+msgstr "Enter your email and we will send you a reset link."
+
+msgid "Envoyer le lien"
+msgstr "Send the link"
+
+msgid "Si un compte existe pour cette adresse, un e-mail vient de partir."
+msgstr "If an account exists for this address, an email has just been sent."
+
+msgid "Nouveau mot de passe"
+msgstr "New password"
+
+msgid "Choisissez un mot de passe d’au moins 8 caractères."
+msgstr "Choose a password of at least 8 characters."
+
+msgid "Enregistrer le mot de passe"
+msgstr "Save password"
+
+msgid "Votre mot de passe a été mis à jour. Vous pouvez vous connecter."
+msgstr "Your password has been updated. You can sign in."
+
+msgid "Vérifiez votre e-mail"
+msgstr "Verify your email"
+
+msgid "Nous vous avons envoyé un lien de confirmation. Consultez votre boîte de réception."
+msgstr "We sent you a confirmation link. Please check your inbox."
+
+msgid "Renvoyer l’e-mail"
+msgstr "Resend the email"
+
+msgid "Un nouveau lien de confirmation a été envoyé."
+msgstr "A new confirmation link has been sent."
+
+msgid "Votre adresse e-mail est confirmée."
+msgstr "Your email address is confirmed."
+
+msgid "Confirmer le mot de passe"
+msgstr "Confirm password"
+
+msgid "Confirmez votre e-mail avant de vous connecter."
+msgstr "Please confirm your email before signing in."
+
 msgid "Nouveau message depuis le site"
 msgstr "New message from the website"
 

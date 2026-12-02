@@ -822,6 +822,20 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
             pm.add_dev(&dev),
         ));
     }
+    if req.install && req.effective_smtp().is_some() {
+        steps.push(Step::run(
+            "smtp-deps",
+            Phase::Install,
+            "Installer nodemailer (transport SMTP officiel)",
+            pm.add_dep(&["nodemailer".into()]),
+        ));
+        steps.push(Step::run(
+            "smtp-dev-deps",
+            Phase::Install,
+            "Installer @types/nodemailer",
+            pm.add_dev(&["@types/nodemailer"]),
+        ));
+    }
 
     let mut scripts: Vec<(&'static str, &'static str)> = vec![];
     if o.typecheck && req.install {
@@ -995,6 +1009,12 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
         }
     }
     steps.push(Step::internal(
+        "smtp-env",
+        Phase::Configure,
+        "Configurer le courrier SMTP (.env)",
+        Internal::SmtpEnv,
+    ));
+    steps.push(Step::internal(
         "manifest",
         Phase::Configure,
         "Écrire le manifeste du projet",
@@ -1092,6 +1112,7 @@ mod tests {
                 "scripts",
                 "layer",
                 "design-kit",
+                "smtp-env",
                 "manifest",
                 "check",
                 "build",

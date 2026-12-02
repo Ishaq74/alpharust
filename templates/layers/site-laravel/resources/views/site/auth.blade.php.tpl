@@ -21,6 +21,13 @@
                             </x-ds.alert.title>
                         </x-ds.alert>
                     @endif
+                    @if (! empty($page['notice']))
+                        <x-ds.alert variant="success" class="site-form__notice">
+                            <x-ds.alert.title>
+                                {{ $page['notice'] ?? '' }}
+                            </x-ds.alert.title>
+                        </x-ds.alert>
+                    @endif
                     <form class="site-form" method="post" action="{{ $page['action'] ?? '' }}">
                         @csrf
                         <input type="hidden" name="locale" value="{{ $site['locale'] ?? '' }}">
@@ -35,6 +42,13 @@
                         <x-ds.button type="submit" variant="primary" class="site-block">
                             {{ $page['submit'] ?? '' }}
                         </x-ds.button>
+                        @if (! empty($page['forgot_url']))
+                            <p class="site-auth__forgot">
+                                <a href="{{ $page['forgot_url'] ?? '' }}">
+                                    {{ $page['forgot_label'] ?? '' }}
+                                </a>
+                            </p>
+                        @endif
                     </form>
                 </x-ds.card.content>
                 <x-ds.card.footer class="site-auth__alt">
