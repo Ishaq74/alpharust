@@ -120,6 +120,11 @@ enum Commands {
         #[arg(long, help = "Sortie JSON")]
         json: bool,
     },
+    /// Lister les modules d'un site (blog, boutique, cours…) et leur disponibilité par framework
+    Modules {
+        #[arg(long, help = "Sortie JSON")]
+        json: bool,
+    },
     /// Lister les starters : projets types fournis, du dépôt (`starters/`) et personnels
     Starters {
         #[arg(long, help = "Sortie JSON")]
@@ -243,6 +248,13 @@ struct GenOpts {
     install_tools: bool,
     #[arg(long, help = "Afficher le plan exact (commandes) sans rien exécuter")]
     dry_run: bool,
+    #[arg(
+        long,
+        value_name = "ID,ID|none",
+        value_delimiter = ',',
+        help = "[site vitrine] modules à inclure (voir `alpharust modules`) ; `none` = aucun. Défaut : blog, services, contact"
+    )]
+    module: Option<Vec<String>>,
     #[arg(long, help = "Événements en JSON (une ligne par événement) sur stdout")]
     json: bool,
     #[arg(short, long, help = "Afficher toutes les lignes de journal")]
@@ -604,6 +616,12 @@ fn request_from(framework: Framework, name: &str, o: &GenOpts) -> Result<Request
     req.verify = !o.no_verify;
     req.git = !o.no_git;
     req.install_tools = o.install_tools;
+    req.modules = o.module.as_ref().map(|l| {
+        l.iter()
+            .filter(|m| m.as_str() != "none")
+            .cloned()
+            .collect::<Vec<_>>()
+    });
     req.smtp = smtp_from(o)?;
     req.options = match framework {
         Framework::Astro => {
@@ -1065,6 +1083,7 @@ pub async fn run() -> Result<i32> {
         }
         Commands::Presets { json } => Ok(presets_command(json)),
         Commands::Starters { json } => Ok(starters_command(json)),
+        Commands::Modules { json } => Ok(modules_command(json)),
         Commands::Create {
             starter,
             name,
@@ -1260,6 +1279,49 @@ fn run_project_task(
         // l'échec a déjà été affiché (événement `Failed`)
         Err(_) => Ok(1),
     }
+}
+
+fn modules_command(json: bool) -> i32 {
+    if json {
+        emit(&format!(
+            "{}\n",
+            serde_json::to_string_pretty(&crate::modules::describe()).unwrap_or_default()
+        ));
+        return 0;
+    }
+    use crate::modules::Support;
+    let mark = |s: Support| match s {
+        Support::Ready => "✔ prêt".to_string(),
+        Support::Planned(src) => format!("… prévu (source : {src})"),
+        Support::No => "—".to_string(),
+    };
+    let mut out = String::from(
+        "Modules d'un site vitrine (alpharust generate <astro|laravel|wagtail> <nom> --ui css --module blog,faq)\n\n",
+    );
+    for m in crate::modules::MODULES {
+        out.push_str(&format!(
+            "  {:<14} {}{}\n",
+            m.id,
+            m.label,
+            if m.core {
+                "  (présent par défaut)"
+            } else {
+                ""
+            }
+        ));
+        out.push_str(&format!("                 {}\n", m.description));
+        for (label, s) in [
+            ("Astro", m.astro),
+            ("Laravel", m.laravel),
+            ("Wagtail", m.wagtail),
+        ] {
+            out.push_str(&format!("                 {label:<8} {}\n", mark(s)));
+        }
+        out.push('\n');
+    }
+    out.push_str("`--module none` retire tous les modules ; sans `--module`, blog, services et contact sont inclus.\n");
+    emit(&out);
+    0
 }
 
 fn starters_command(json: bool) -> i32 {

@@ -724,17 +724,21 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
     steps.push(Step::run(
         "create",
         Phase::Scaffold,
-        &format!(
-            "Créer le projet avec create-astro (template {})",
-            o.template.official()
-        ),
+        &if o.template == Template::Alpharust {
+            "Créer le projet Astro de départ (create-astro, modèle vide) : le site complet est ajouté plus bas".to_string()
+        } else {
+            format!(
+                "Créer le projet Astro (create-astro, modèle « {} »)",
+                o.template.official()
+            )
+        },
         pm.create(&req.folder(), flags),
     ));
 
     steps.push(Step::internal(
         "tsconfig",
         Phase::Configure,
-        &format!("TypeScript : preset astro/tsconfigs/{}", o.typescript.id()),
+        &format!("TypeScript : niveau {}", o.typescript.id()),
         Internal::AstroTsconfig(o.typescript),
     ));
     if pm == PackageManager::Npm {
@@ -747,7 +751,7 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
             "allow-scripts",
             Phase::Configure,
             &format!(
-                "Autoriser les scripts d'installation de {} (allowScripts, npm 12)",
+                "Autoriser l'installation de {} (sécurité npm)",
                 pkgs.join(", ")
             ),
             Internal::NpmAllowScripts(pkgs),
@@ -768,7 +772,7 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
         steps.push(Step::run(
             "integrations",
             Phase::Install,
-            &format!("Ajouter les intégrations : {}", to_add.join(", ")),
+            &format!("Ajouter les extensions : {}", to_add.join(", ")),
             pm.astro_add(&to_add),
         ));
     }
@@ -805,13 +809,13 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
         steps.push(Step::internal(
             "starwind-config",
             Phase::Configure,
-            "Configurer Starwind comme atomic (composants dans src/components/atoms, utilitaires dans src/lib/starwind)",
+            "Ranger les composants Starwind (src/components/atoms, src/lib/starwind)",
             Internal::StarwindConfig,
         ));
         steps.push(Step::run(
             "atoms-deps",
             Phase::Install,
-            "Installer les dépendances des composants atomic (tailwind-variants, @tabler/icons, embla-carousel, motion, astro-icon)",
+            "Installer les bibliothèques des composants (variantes, icônes, carrousel, animations)",
             pm.add_dep(&[
                 "tailwind-variants".to_string(),
                 "@tabler/icons".to_string(),
@@ -826,7 +830,7 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
         steps.push(Step::run(
             "icons-deps",
             Phase::Install,
-            "Installer astro-icon et les icônes MDI (composants Concordia)",
+            "Installer les icônes des composants CSS pur (astro-icon, MDI)",
             pm.add_dep(&["astro-icon".to_string(), "@iconify-json/mdi".to_string()]),
         ));
     }
@@ -926,7 +930,11 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
     steps.push(Step::internal(
         "layer",
         Phase::Layer,
-        "Appliquer la couche AlphaRust (structure, thème, docs, config qualité)",
+        if o.template == Template::Alpharust {
+            "Ajouter le site complet AlphaRust : pages, thème, documentation, réglages qualité"
+        } else {
+            "Ajouter la documentation, le thème et les réglages qualité AlphaRust"
+        },
         Internal::Layer(layers),
     ));
     if let Some(set) = o
@@ -941,21 +949,21 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
         let (target, label) = match o.ui {
             UiKit::Concordia => (
                 DesignTarget::AstroComponents,
-                "Copier les composants CSS du design kit (src/styles/components, src/scripts/ds.js)",
+                "Copier les composants CSS (boutons, menus, formulaires…) dans src/styles/components",
             ),
             UiKit::Starwind => (
                 DesignTarget::AstroTokens {
                     tailwind: true,
                     starwind: true,
                 },
-                "Copier les jetons communs du design kit (typographie, pont de jetons)",
+                "Copier les styles communs (typographie, couleurs)",
             ),
             UiKit::None => (
                 DesignTarget::AstroTokens {
                     tailwind: o.has("tailwind"),
                     starwind: false,
                 },
-                "Copier les jetons du design kit (src/styles/tokens)",
+                "Copier les styles de base (src/styles/tokens)",
             ),
         };
         steps.push(Step::internal(
@@ -977,13 +985,13 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
         steps.push(Step::internal(
             "paths",
             Phase::Configure,
-            "Alias de chemins TypeScript (@lib, @database, @components…)",
+            "Raccourcis d'import TypeScript (@lib, @database, @components…)",
             Internal::AstroPaths,
         ));
         steps.push(Step::internal(
             "astro-config",
             Phase::Configure,
-            "Configurer astro.config (rendu serveur, i18n, sécurité)",
+            "Configurer Astro (rendu serveur, langues, sécurité)",
             Internal::AstroConfig {
                 ssr: o.ssr(),
                 locales: o.routing_locales(),
@@ -995,7 +1003,7 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
         steps.push(Step::internal(
             "theme",
             Phase::Configure,
-            "Générer src/styles/themes/theme.css (contrôle WCAG)",
+            "Écrire les couleurs de la marque (contrôle d'accessibilité WCAG)",
             Internal::CssTheme(t.clone(), o.theme_prefix()),
         ));
     }
@@ -1003,7 +1011,7 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
         steps.push(Step::run(
             "auth-schema",
             Phase::Install,
-            "Générer le schéma Better Auth (auth generate → Drizzle)",
+            "Préparer les tables des comptes (Better Auth)",
             pm.dlx(
                 &format!("auth@{}", pins::BETTER_AUTH_CLI),
                 &[
@@ -1025,14 +1033,14 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
         steps.push(Step::run(
             "db-generate",
             Phase::Configure,
-            "Générer les migrations SQL (drizzle-kit generate)",
+            "Préparer la base de données (drizzle-kit generate)",
             pm.script("db:generate"),
         ));
         if o.database == Db::Sqlite {
             steps.push(Step::run(
                 "db-migrate",
                 Phase::Configure,
-                "Appliquer les migrations (drizzle-kit migrate)",
+                "Créer les tables de la base (drizzle-kit migrate)",
                 pm.script("db:migrate"),
             ));
         } else if o.db_url.is_some() {
@@ -1040,7 +1048,7 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
                 Step::run(
                     "db-migrate",
                     Phase::Configure,
-                    "Appliquer les migrations (drizzle-kit migrate)",
+                    "Créer les tables de la base (drizzle-kit migrate)",
                     pm.script("db:migrate"),
                 )
                 .soft(),
@@ -1056,7 +1064,7 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
     steps.push(Step::internal(
         "manifest",
         Phase::Configure,
-        "Écrire le manifeste du projet",
+        "Enregistrer la description du projet",
         Internal::WriteManifest,
     ));
 

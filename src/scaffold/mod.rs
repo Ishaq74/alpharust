@@ -149,6 +149,9 @@ pub struct Request {
     /// Installer automatiquement un outil manquant ou trop ancien quand c'est possible (Node avec nvm, fnm ou Volta).
     #[serde(default)]
     pub install_tools: bool,
+    /// Modules du site vitrine (voir [`crate::modules`]). Absent : modules de base (blog, services, contact).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modules: Option<Vec<String>>,
     #[serde(flatten)]
     pub options: Options,
 }
@@ -164,12 +167,32 @@ impl Request {
             verify: true,
             smtp: None,
             install_tools: false,
+            modules: None,
             options: Options::default_for(framework),
         }
     }
 
     pub fn framework(&self) -> Framework {
         self.options.framework()
+    }
+
+    /// Le projet est un site vitrine (c'est lui qui accueille les modules).
+    pub fn has_site(&self) -> bool {
+        match &self.options {
+            Options::Astro(o) => o.vitrine(),
+            Options::Laravel(o) => o.ui,
+            Options::Wagtail(o) => o.ui,
+            Options::Rust(_) => false,
+        }
+    }
+
+    /// Modules présents dans le site généré (vide hors site vitrine).
+    pub fn active_modules(&self) -> Vec<String> {
+        if self.has_site() {
+            crate::modules::effective(self.modules.as_deref())
+        } else {
+            Vec::new()
+        }
     }
 
     /// Demande complétée par les valeurs par défaut qui garantissent un site identique sur les 6 combinaisons :
@@ -243,6 +266,9 @@ impl Request {
         if let Some(c) = &self.smtp {
             c.validate()?;
         }
+        if let Some(list) = &self.modules {
+            crate::modules::validate(self.framework(), self.has_site(), list)?;
+        }
         match &self.options {
             Options::Astro(o) => o.validate(self.install)?,
             Options::Laravel(o) => o.validate()?,
@@ -274,10 +300,10 @@ impl Phase {
     pub fn label(self) -> &'static str {
         match self {
             Phase::Prepare => "préparation",
-            Phase::Scaffold => "outil officiel",
+            Phase::Scaffold => "création du projet",
             Phase::Install => "installation",
-            Phase::Configure => "configuration",
-            Phase::Layer => "couche AlphaRust",
+            Phase::Configure => "réglages",
+            Phase::Layer => "fichiers AlphaRust",
             Phase::Verify => "vérification",
             Phase::Finish => "finalisation",
         }

@@ -7,6 +7,8 @@
 // ---------------------------------------------------------------------------
 const PROPS = new Set(['value', 'checked', 'disabled', 'selected', 'hidden', 'open', 'indeterminate']);
 
+let FIELD_SEQ = 0;
+
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -16,6 +18,10 @@ function h(tag, props, ...kids) {
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
     else if (PROPS.has(k)) el[k] = v;
     else el.setAttribute(k, v === true ? '' : String(v));
+  }
+  // chaque champ de formulaire a un nom (autoremplissage du navigateur, accessibilité)
+  if ((tag === 'input' || tag === 'select' || tag === 'textarea') && !el.id && !el.getAttribute('name')) {
+    el.setAttribute('name', (props && (props['data-k'] || props['aria-label'])) || `champ-${++FIELD_SEQ}`);
   }
   append(el, kids);
   return el;
@@ -208,12 +214,13 @@ const VIEWS = {
   history: ['Historique', 'history', viewHistory],
   lint: ['Lint', 'lint', viewLint],
   rules: ['Règles', 'rules', viewRules],
-  checkers: ['Checkers sémantiques', 'checkers', viewCheckers],
-  workshop: ['Atelier : mes starters, profils et outils', 'workshop', viewWorkshop],
-  doctor: ['Atelier : mes starters, profils et outils', 'workshop', (m, r) => viewWorkshop(m, { ...r, arg: 'tools' })],
+  checkers: ['Checkers : analyses prêtes à l’emploi', 'checkers', viewCheckers],
+  workshop: ['Atelier : modèles, profils et outils', 'workshop', viewWorkshop],
+  doctor: ['Atelier : modèles, profils et outils', 'workshop', (m, r) => viewWorkshop(m, { ...r, arg: 'tools' })],
 };
 
 let firstRoute = true;
+let routeSeq = 0;
 async function route() {
   if (cleanup) {
     try {
@@ -226,7 +233,8 @@ async function route() {
   $('#sidebar').classList.remove('open');
   $('#menu-toggle').setAttribute('aria-expanded', 'false');
   const r = parseHash();
-  const view = VIEWS[r.name] || VIEWS.dashboard;
+  const known = Object.prototype.hasOwnProperty.call(VIEWS, r.name);
+  const view = known ? VIEWS[r.name] : VIEWS.dashboard;
   const [title, active, fn] = view;
   document.title = `${title} · AlphaRust`;
   $('#page-title').textContent = title;
@@ -234,11 +242,24 @@ async function route() {
   renderNav(active);
   const main = clear($('#main'));
   main.append(h('div', { class: 'skeleton', role: 'status', 'aria-label': 'Chargement' }));
+  if (location.hash) {
+    try { sessionStorage.setItem('alpharust.route', location.hash); } catch { /* ignoré */ }
+  }
+  const seq = ++routeSeq;
+  if (!known && location.hash.replace(/^#\/?/, '')) {
+    clear(main).append(h('div', { class: 'callout warn' }, h('strong', {}, 'Page introuvable'), `L’adresse « ${location.hash} » n’existe pas. `, h('a', { href: '#/dashboard' }, 'Retour au tableau de bord')));
+    return;
+  }
   try {
     const result = await fn(main, r);
+    if (seq !== routeSeq) {
+      // une autre page a été demandée entre-temps : on libère celle-ci sans rien afficher
+      if (typeof result === 'function') result();
+      return;
+    }
     if (typeof result === 'function') cleanup = result;
   } catch (e) {
-    clear(main).append(h('div', { class: 'callout err', role: 'alert' }, h('strong', {}, 'Erreur'), e.message));
+    if (seq === routeSeq) clear(main).append(h('div', { class: 'callout err', role: 'alert' }, h('strong', {}, 'Erreur'), e.message));
   }
   if (!firstRoute) main.focus({ preventScroll: true });
   firstRoute = false;
@@ -292,13 +313,13 @@ async function viewDashboard(main) {
   const [doctor, jobs] = await Promise.all([api('/api/doctor'), api('/api/jobs')]);
   const m = S.meta;
   clear(main).append(
-    h('p', { class: 'page-intro' }, 'Qualité de code par règles Markdown + générateurs de projets bâtis sur les outils officiels (create-astro, composer, wagtail start, cargo new), avec installation et vérification réelles.'),
+    h('p', { class: 'page-intro' }, 'AlphaRust fait deux choses : créer des projets prêts à l’emploi (Astro, Laravel, Wagtail, Rust) avec les outils officiels, puis vérifier la qualité du code avec des règles, dont vous pouvez écrire les vôtres.'),
     h(
       'div',
       { class: 'grid cols-4' },
-      statCard(m.rules, 'règles actives', '#/rules'),
-      statCard(m.profiles.length, 'profils', '#/lint'),
-      statCard(m.checkers, 'checkers sémantiques', '#/checkers'),
+      statCard(m.rules, 'règles de qualité', '#/rules'),
+      statCard(m.profiles.length, 'profils (sélections de règles)', '#/workshop/profiles'),
+      statCard(m.checkers, 'analyses prêtes à l’emploi (checkers)', '#/checkers'),
       statCard(S.projects.length, 'projets générés', '#/projects'),
     ),
     h(
@@ -307,7 +328,7 @@ async function viewDashboard(main) {
       h(
         'section',
         { class: 'card', 'aria-labelledby': 'h-tools' },
-        h('div', { class: 'card-head' }, h('h2', { id: 'h-tools' }, 'Chaînes d’outils'), h('a', { href: '#/workshop/tools', class: 'btn small' }, 'Détails')),
+        h('div', { class: 'card-head' }, h('h2', { id: 'h-tools' }, 'Outils installés'), h('a', { href: '#/workshop/tools', class: 'btn small' }, 'Détails')),
         h(
           'div',
           { class: 'card-body stack' },
@@ -370,6 +391,7 @@ const GEN_KEY = 'alpharust.gen.v2';
 const GEN_DEFAULT = () => ({
   framework: 'astro',
   name: '',
+  modules: null,
   install: true,
   verify: true,
   git: true,
@@ -393,7 +415,7 @@ function loadGen() {
   try {
     const s = JSON.parse(localStorage.getItem(GEN_KEY) || 'null');
     if (s && typeof s === 'object') {
-      for (const k of ['framework', 'name', 'install', 'verify', 'git']) if (k in s) d[k] = s[k];
+      for (const k of ['framework', 'name', 'install', 'verify', 'git', 'modules']) if (k in s) d[k] = s[k];
       for (const k of ['astro', 'laravel', 'wagtail', 'rust', 'smtp']) Object.assign(d[k], s[k] || {});
       for (const k of ['laravel', 'wagtail']) {
         const o = d[k];
@@ -429,8 +451,17 @@ function siteMode(o) {
   return o.ui_mode || (o.ui ? (o.starwind ? 'starwind' : 'css') : 'off');
 }
 
+/** Le projet choisi est un site vitrine : c'est lui qui accueille les modules (mêmes règles que Request::has_site). */
+function hasSite(G) {
+  if (G.framework === 'astro') return G.astro.template === 'alpharust' && G.astro.ui !== 'none';
+  if (G.framework === 'laravel') return G.laravel.starter === 'none' && siteMode(G.laravel) !== 'off';
+  if (G.framework === 'wagtail') return siteMode(G.wagtail) !== 'off';
+  return false;
+}
+
 function buildRequest(G) {
   const base = { name: G.name.trim(), force: G.force, git: G.git, install: G.install, verify: G.verify, install_tools: !!G.install_tools, framework: G.framework, ...smtpPayload(G) };
+  if (G.modules != null && hasSite(G)) base.modules = G.modules;
   if (G.framework === 'astro') {
     const a = G.astro;
     const platform = a.template === 'alpharust';
@@ -477,7 +508,7 @@ function langsArg(langs) {
 function siteLangs(o, langs, onChange, keyPrefix) {
   return h('fieldset', {}, h('legend', {}, 'Langues du site'),
     multiCheck(o.site_langs || [], langs, (id, v) => onChange(id === 'fr' ? langs : toggleIn(langs, id, v)), keyPrefix),
-    h('p', { class: 'hint' }, 'Français toujours inclus (langue par défaut, sans préfixe) ; les autres sous /en/, /es/, /ar/… — arabe en RTL. Une langue de plus = un fichier tools/dsgen/vitrine/locales/<code>.py.'));
+    h('p', { class: 'hint' }, 'Français toujours inclus (langue par défaut, sans préfixe dans les adresses) ; les autres sous /en/, /es/, /ar/… L’arabe s’affiche de droite à gauche.'));
 }
 
 function cliFor(G) {
@@ -487,6 +518,7 @@ function cliFor(G) {
   if (!G.verify) add('--no-verify');
   if (!G.git) add('--no-git');
   if (G.install_tools) add('--install-tools');
+  if (G.modules != null && hasSite(G)) add('--module', G.modules.length ? G.modules.join(',') : 'none');
   if (G.force) add('--force');
   if (G.framework === 'astro') {
     const a = G.astro;
@@ -579,6 +611,7 @@ function requestToGen(G, req) {
   };
   const mode = (r) => (!r.ui ? 'off' : r.starwind ? 'starwind' : r.kit === false ? 'none' : 'css');
   G.framework = req.framework;
+  G.modules = Array.isArray(req.modules) ? req.modules : null;
   pick(G, req, ['install', 'verify', 'git']);
   G.force = false;
   G.smtp = D.smtp;
@@ -630,6 +663,7 @@ async function viewGenerate(main, route) {
     if (s) useStarter(s);
   }
   const fwSchema = (id) => S.meta.frameworks.find((f) => f.id === id);
+  const fwLabel = (id) => (fwSchema(id) || { label: id }).label;
   let planSeq = 0;
   let plan = null;
   let planError = null;
@@ -667,13 +701,13 @@ async function viewGenerate(main, route) {
     const fwLabel = (id) => (fwSchema(id) || { label: id }).label;
     const list = library.starters;
     const saveBox = h('details', {},
-      h('summary', {}, 'Enregistrer cette configuration comme starter'),
+      h('summary', {}, 'Enregistrer cette configuration comme modèle'),
       h('p', { class: 'hint' }, 'Garde tous les choix ci-dessous (sauf le nom du projet) pour les réutiliser en un clic, ici ou en CLI. Enregistré dans votre dossier personnel ; « Atelier » permet de l’ajouter au dépôt.'));
-    const label = h('input', { type: 'text', 'aria-label': 'Nom du starter', placeholder: 'Nom du starter (ex. Vitrine du client)', autocomplete: 'off' });
-    const desc = h('input', { type: 'text', 'aria-label': 'Description du starter', placeholder: 'Description (facultative)', autocomplete: 'off' });
+    const label = h('input', { type: 'text', 'aria-label': 'Nom du modèle', placeholder: 'Nom du modèle (ex. Vitrine du client)', autocomplete: 'off' });
+    const desc = h('input', { type: 'text', 'aria-label': 'Description du modèle', placeholder: 'Description (facultative)', autocomplete: 'off' });
     saveBox.append(h('div', { class: 'stack' }, label, desc, h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: async (e) => {
       const id = slug(label.value);
-      if (!id) return toast('Donner un nom au starter', 'err');
+      if (!id) return toast('Donner un nom au modèle', 'err');
       e.currentTarget.disabled = true;
       try {
         const { name: _n, force: _f, ...request } = buildRequest(G);
@@ -682,13 +716,13 @@ async function viewGenerate(main, route) {
         if (i >= 0) library.starters[i] = saved;
         else library.starters.push(saved);
         activeStarter = saved.id;
-        toast(`Starter « ${saved.label} » enregistré`, 'ok');
+        toast(`Modèle « ${saved.label} » enregistré`, 'ok');
         renderForm();
       } catch (err) {
         toast(err.message, 'err');
         e.currentTarget.disabled = false;
       }
-    } }, 'Enregistrer le starter'))));
+    } }, 'Enregistrer le modèle'))));
     // modèles du framework choisi seulement, dans une liste compacte (le framework reste le premier choix)
     const mine = list.filter((s) => s.framework === G.framework);
     const pick = h('select', { 'aria-label': 'Modèle', 'data-k': 'starter-select', onchange: (e) => {
@@ -701,23 +735,45 @@ async function viewGenerate(main, route) {
     return h('details', { class: 'starter-box', open: !!current },
       h('summary', {}, 'Partir d’un modèle enregistré (facultatif)'),
       h('div', { class: 'stack' },
-        h('p', { class: 'hint' }, `Un modèle (starter) pré-coche toutes les fonctionnalités ${fwLabel(G.framework)} d’un coup ; vous pouvez ensuite tout modifier.`),
+        h('p', { class: 'hint' }, `Un modèle remplit d’un coup tout le formulaire ${fwLabel(G.framework)} (type de projet, design, langues, fonctionnalités) ; vous pouvez ensuite tout modifier.`),
         pick,
         current ? h('p', { class: 'hint' }, current.description) : null,
         saveBox,
         h('p', { class: 'hint' }, 'Gérer vos modèles, règles et profils : ', h('a', { href: '#/workshop/starters' }, 'Atelier'), '.')));
   }
 
-  const PLANNED_MODULES = [
-    ['Blog', 'articles, catégories, tags'], ['Services', 'fiches et tarifs'], ['Boutique', 'catalogue, panier, paiements, stocks, livraisons'],
-    ['Portfolio', 'réalisations'], ['Équipe', 'profils'], ['FAQ', 'questions fréquentes'], ['Témoignages', 'avis clients'],
-    ['Agenda', 'événements'], ['Contact', 'formulaire'], ['Cours', 'formations et leçons'], ['Commentaires et avis', 'modérés'],
-    ['Propositions d’articles', 'soumises par les lecteurs'], ['Organisations', 'multi-structures, membres et rôles'],
-  ];
-  function plannedModules() {
-    return h('fieldset', { disabled: true }, h('legend', {}, 'Modules du site (bientôt)'),
-      h('div', { class: 'options' }, PLANNED_MODULES.map(([label, desc]) => checkbox(label, desc, false, () => {}, { disabled: true }))),
-      h('p', { class: 'hint' }, 'Pas encore disponibles : le moteur de modules reste à construire (ADR 0021). Aujourd’hui le site vitrine contient déjà accueil, à propos, services, blog et contact, sans possibilité de les retirer.'));
+  /** Modules (blog, boutique, cours…) : cases cochables selon ce que chaque framework sait déjà générer. */
+  function modulesSection() {
+    const mods = (S.meta && S.meta.modules) || [];
+    const fw = G.framework;
+    const fwName = fwLabel(fw);
+    if (!hasSite(G)) {
+      return h('fieldset', {}, h('legend', {}, 'Modules du site'),
+        h('p', { class: 'hint' }, fw === 'astro' ? 'Les modules (blog, boutique, cours…) s’ajoutent à un site vitrine : choisissez un kit de composants dans « 2. Design ».' : 'Les modules (blog, boutique, cours…) s’ajoutent à un site vitrine : choisissez « Site vitrine » dans « Type de projet ».'));
+    }
+    const defaults = mods.filter((m) => m.core).map((m) => m.id);
+    const current = G.modules == null ? defaults : G.modules;
+    const set = (list) => change(() => { G.modules = list.length === defaults.length && defaults.every((d) => list.includes(d)) ? null : list; }, { rebuild: true });
+    const groups = [...new Set(mods.map((m) => m.group))];
+    const ready = (m) => m.support[fw] && m.support[fw].state === 'ready';
+    return h('fieldset', {}, h('legend', {}, 'Modules du site'),
+      groups.map((g) => h('div', { class: 'module-group' }, h('h4', { class: 'subhead' }, g),
+        h('div', { class: 'options' }, mods.filter((m) => m.group === g).map((m) => {
+          const on = current.includes(m.id);
+          const sup = m.support[fw] || { state: 'no' };
+          const ok = sup.state === 'ready';
+          const note = ok ? m.description : sup.state === 'planned' ? `${m.description} — pas encore disponible pour ${fwName} (modèle : ${sup.source})` : m.description;
+          return checkbox(m.label, note, on, (v) => {
+            let next = toggleIn(current, m.id, v);
+            if (v) {
+              for (const d of m.requires) if (!next.includes(d)) next.push(d);
+            } else {
+              next = next.filter((x) => !mods.some((o2) => o2.id === x && o2.requires.includes(m.id)));
+            }
+            set(next);
+          }, { key: `mod:${m.id}`, disabled: !ok && !on });
+        })))),
+      h('p', { class: 'hint' }, mods.some(ready) ? 'Décocher un module le retire du site (pages, menu, base de données). Les modules grisés ne sont pas encore générés pour ce framework.' : 'Aucun module n’est encore généré pour ce framework : ils apparaissent ici dès qu’ils sont prêts.'));
   }
 
   function renderForm() {
@@ -776,13 +832,13 @@ async function viewGenerate(main, route) {
         starterSection(),
       ),
       h('div', { class: 'card-head' }, h('h2', {}, '2. Design')),
-      h('div', { class: 'card-body' }, designOptions(G, o, change) || h('p', { class: 'hint' }, 'Pas de design à choisir : une application en ligne de commande n’a pas d’interface.')),
+      h('div', { class: 'card-body' }, designOptions(G, o, change) || h('p', { class: 'hint' }, 'Un programme Rust n’a pas d’interface à habiller : pas de design à choisir.')),
       ...(languagesSection(G, o, change) ? [
         h('div', { class: 'card-head' }, h('h2', {}, '3. Langues')),
         h('div', { class: 'card-body' }, languagesSection(G, o, change)),
       ] : []),
       h('div', { class: 'card-head' }, h('h2', {}, '4. Fonctionnalités')),
-      h('div', { class: 'card-body' }, parts.features, G.framework === 'rust' ? null : [plannedModules(), smtpOptions(G, o, change)]),
+      h('div', { class: 'card-body' }, parts.features, G.framework === 'rust' ? null : [modulesSection(), smtpOptions(G, o, change)]),
       h('div', { class: 'card-head' }, h('h2', {}, '5. Réglages techniques')),
       h('div', { class: 'card-body' }, h('details', {}, h('summary', {}, 'Afficher les réglages (les valeurs par défaut conviennent à la plupart des projets)'), parts.tech)),
       h('div', { class: 'card-head' }, h('h2', {}, '6. Exécution')),
@@ -871,7 +927,7 @@ async function viewGenerate(main, route) {
   }
 
   clear(main).append(
-    h('p', { class: 'page-intro' }, 'Chaque projet est créé par l’outil officiel du framework, puis les dépendances sont installées, une couche de modèles propre est ajoutée par-dessus, et le résultat est vérifié (types, build, tests, lint).'),
+    h('p', { class: 'page-intro' }, 'Choisissez un framework et un nom, puis le design, les langues et les fonctionnalités. AlphaRust crée le projet avec l’outil officiel du framework, installe tout ce qu’il faut, puis vérifie que le résultat fonctionne.'),
     h('div', { class: 'split' }, form, preview),
   );
   renderForm();
@@ -900,6 +956,24 @@ function toggleIn(list, id, on) {
   return on ? [...rest, id] : rest;
 }
 
+/** Liste des composants fournis par les deux kits (contrat catalog.toml) : on voit ce qu'on obtient avant de choisir. */
+function componentsDetails() {
+  const comps = (S.meta && S.meta.components) || [];
+  if (!comps.length) return null;
+  return h('details', {}, h('summary', {}, `Voir les ${comps.length} composants inclus`),
+    h('div', { class: 'chips' }, comps.map((c) => h('span', { class: 'chip', title: c.parts > 1 ? `${c.parts} éléments` : '1 élément' }, c.name))),
+    h('p', { class: 'hint' }, 'Les mêmes composants existent dans les deux kits (Tailwind + Starwind, CSS pur) et dans les trois frameworks : changer de kit ne change pas le balisage.'));
+}
+
+/** Design d'un site vitrine Laravel / Wagtail : trois choix, avec leur explication. */
+function vitrineDesign(s, o, key, change) {
+  return h('div', {},
+    radioGroup(key, siteMode(s), o.ui, (v) => change(() => { s.ui_mode = v; }, { rebuild: true }), key),
+    siteMode(s) === 'starwind' ? h('div', {}, h('p', { class: 'hint' }, 'Tailwind CSS (classes utilitaires) avec les composants Starwind.'), componentsDetails()) : null,
+    siteMode(s) === 'css' ? h('div', {}, h('p', { class: 'hint' }, 'Feuilles de style simples, sans Tailwind ni outil de compilation en plus.'), componentsDetails()) : null,
+    siteMode(s) === 'none' ? h('p', { class: 'hint' }, 'Le site vitrine est généré sans design : vous apportez vos propres styles.') : null);
+}
+
 /** Section « Design » : l'apparence du site (kit de composants, couleurs de marque), séparée des fonctionnalités. */
 function designOptions(G, o, change) {
   if (G.framework === 'astro') {
@@ -915,20 +989,24 @@ function designOptions(G, o, change) {
           if (v === 'concordia') a.integrations = a.integrations.filter((x) => x !== 'tailwind');
         }, { rebuild: true }), 'ui'),
         a.ui === 'starwind' ? h('div', {},
-          h('p', { class: 'hint' }, 'Tailwind CSS avec la bibliothèque de composants Starwind (installée par son outil officiel ', h('code', {}, 'starwind init'), '). Les ', h('strong', {}, `${o.starwind_atoms.length} composants`), ' sont tous ajoutés dans ', h('code', {}, 'src/components/atoms'), '.'),
-          h('details', {}, h('summary', {}, 'Liste des composants'), h('p', { class: 'hint' }, o.starwind_atoms.join(', ')))) : null,
-        a.ui === 'concordia' ? cssPureOptions(a, o, change, blocked) : null),
+          h('p', { class: 'hint' }, 'Tailwind CSS : on style avec des classes utilitaires (', h('code', {}, 'class="px-4 py-2"'), '). Les composants viennent de Starwind, installé par son outil officiel ', h('code', {}, 'starwind init'), ' ; ils sont copiés dans ', h('code', {}, 'src/components/atoms'), ' et vous en êtes propriétaire.'),
+          componentsDetails()) : null,
+        a.ui === 'concordia' ? h('div', {}, h('p', { class: 'hint' }, 'CSS pur : de simples feuilles de style, sans Tailwind ni outil de compilation en plus. Plus léger, et le style reste lisible dans des fichiers à part.'), componentsDetails(), cssPureOptions(a, o, change, blocked)) : null,
+        a.ui === 'none' ? h('p', { class: 'hint' }, 'Aucun kit : vous partez des styles du modèle choisi et ajoutez vos propres composants.') : null),
       h('fieldset', { disabled: !platform }, h('legend', {}, 'Couleurs de la marque'),
         checkbox('Choisir mes couleurs', 'Trois couleurs (principale, secondaire, accent) ; les textes sont calculés pour rester lisibles (norme d’accessibilité WCAG). Écrites dans src/styles/themes/theme.css, quel que soit le design.', a.theme_on, (v) => change(() => (a.theme_on = v), { rebuild: true }), { key: 'theme', disabled: !platform }),
         a.theme_on ? themePanel(a, change) : null));
   }
-  if (G.framework === 'laravel' && G.laravel.starter === 'none') {
-    const l = G.laravel;
-    return h('fieldset', {}, h('legend', {}, 'Site vitrine et design'), radioGroup('lui', siteMode(l), o.ui, (v) => change(() => { l.ui_mode = v; if (v === 'off') l.auth = false; }, { rebuild: true }), 'lui'));
+  if (G.framework === 'laravel') {
+    const s = G.laravel;
+    if (s.starter !== 'none') return h('p', { class: 'hint' }, 'Le kit de connexion Breeze choisi dans « Type de projet » fournit déjà son interface.');
+    if (siteMode(s) === 'off') return h('p', { class: 'hint' }, 'Un projet vide n’a pas de design. Choisissez « Site vitrine » dans « Type de projet » pour en ajouter un.');
+    return h('fieldset', {}, h('legend', {}, 'Design du site vitrine'), vitrineDesign(s, o, 'lui', change));
   }
   if (G.framework === 'wagtail') {
-    const w = G.wagtail;
-    return h('fieldset', {}, h('legend', {}, 'Site vitrine et design'), radioGroup('wui', siteMode(w), o.ui, (v) => change(() => { w.ui_mode = v; if (v === 'off') w.auth = false; }, { rebuild: true }), 'wui'));
+    const s = G.wagtail;
+    if (siteMode(s) === 'off') return h('p', { class: 'hint' }, 'Un projet vide n’a pas de design. Choisissez « Site vitrine » dans « Type de projet » pour en ajouter un.');
+    return h('fieldset', {}, h('legend', {}, 'Design du site vitrine'), vitrineDesign(s, o, 'wui', change));
   }
   return null;
 }
@@ -947,7 +1025,7 @@ function languagesSection(G, o, change) {
     set = (v) => { if (siteKit) a.langs = v; else a.i18n = v; };
   } else if (G.framework === 'laravel' || G.framework === 'wagtail') {
     const s = G[G.framework];
-    if (siteMode(s) === 'off') return h('p', { class: 'hint' }, 'Les langues se choisissent avec un site vitrine : choisissez un design dans la section précédente.');
+    if (siteMode(s) === 'off') return h('p', { class: 'hint' }, 'Les langues concernent le site vitrine : choisissez « Site vitrine » dans « Type de projet ».');
     list = s.langs;
     set = (v) => { s.langs = v; };
   } else {
@@ -957,16 +1035,17 @@ function languagesSection(G, o, change) {
   const mode = multi ? 'multi' : 'single';
   const checks = siteKit
     ? siteLangs(o, list, (v) => change(() => set(v), { rebuild: true }), 'lang')
-    : multiCheck(o.locales, list, (id, v) => change(() => set(toggleIn(list, id, v)), { rebuild: true }), 'loc', blocked);
+    : h('div', {}, multiCheck(o.locales, list, (id, v) => change(() => set(toggleIn(list, id, v)), { rebuild: true }), 'loc', blocked),
+      h('p', { class: 'hint' }, 'Messages traduits, adresses /en/, /es/… et sélecteur de langue ; l’arabe s’affiche de droite à gauche.'));
   return h('fieldset', { disabled: blocked },
-    h('legend', {}, 'Le site est…'),
+    h('legend', {}, 'Langues du site'),
     radioGroup('langmode', mode, [
-      { id: 'single', label: 'dans une seule langue (français)' },
-      { id: 'multi', label: 'multilingue' },
+      { id: 'single', label: 'Une seule langue (français)' },
+      { id: 'multi', label: 'Plusieurs langues' },
     ], (v) => change(() => set(v === 'multi' ? ['fr', 'en'] : siteKit ? ['fr'] : []), { rebuild: true }), 'langmode'),
     multi ? checks : null,
     multi && !siteKit && list.length === 1 ? h('p', { class: 'hint warn' }, 'Choisissez au moins deux langues (la première est la langue par défaut).') : null,
-    h('p', { class: 'hint' }, multi ? 'Messages traduits, adresses /en/, /es/… et sélecteur de langue ; l’arabe s’affiche de droite à gauche.' : 'Une seule langue : pas de préfixe dans les adresses ni de sélecteur de langue.'));
+    multi ? null : h('p', { class: 'hint' }, 'Une seule langue : pas de préfixe dans les adresses ni de sélecteur de langue.'));
 }
 
 function platformOptions(G, o, change) {
@@ -984,7 +1063,7 @@ function platformOptions(G, o, change) {
       ['postgres', 'mysql', 'libsql'].includes(a.database) ? h('div', { class: 'field' },
         h('label', { for: 'f-dburl' }, a.database === 'libsql' ? 'URL libSQL / Turso de développement (optionnelle)' : a.database === 'mysql' ? 'URL MySQL de développement (optionnelle)' : 'URL PostgreSQL de développement (optionnelle)'),
         h('input', { id: 'f-dburl', type: 'text', value: a.db_url, placeholder: a.database === 'mysql' ? 'mysql://root@localhost:3306/ma_base' : a.database === 'libsql' ? 'libsql://… ou file:./data/ma_base.db' : 'postgresql://…:5432/ma_base', autocomplete: 'off', spellcheck: 'false', oninput: (e) => change(() => (a.db_url = e.target.value)) }),
-        h('p', { class: 'hint' }, 'Si renseignée, les migrations sont appliquées. Les identifiants sont masqués dans le manifeste.')) : null,
+        h('p', { class: 'hint' }, 'Si renseignée, les migrations sont appliquées. Les identifiants sont masqués dans la description du projet.')) : null,
       a.database === 'sqlite' ? h('p', { class: 'hint' }, 'Fichier ', h('code', {}, 'data/<nom>.db'), ' ; migrations générées par drizzle-kit et appliquées.') : null,
       a.database === 'libsql' ? h('p', { class: 'hint' }, 'Fichier local ', h('code', {}, 'file:./data/<nom>.db'), ' ou base Turso. Jeton : ', h('code', {}, 'TURSO_AUTH_TOKEN'), ' dans ', h('code', {}, '.env'), '.') : null),
     h('fieldset', { disabled: blocked }, h('legend', {}, 'Comptes utilisateurs (connexion, inscription)'),
@@ -1085,8 +1164,8 @@ function frameworkParts(G, o, change) {
   if (G.framework === 'astro') {
     const a = G.astro;
     const needsSite = a.integrations.includes('sitemap') || a.template === 'blog';
-    const start = h('fieldset', {}, h('legend', {}, 'Contenu de départ'), radioGroup('template', a.template, o.template, (v) => change(() => (a.template = v), { rebuild: true }), 'tpl'),
-      h('p', { class: 'hint' }, a.template === 'alpharust' ? 'Le projet officiel Astro, complété par un site prêt à l’emploi : mise en page, référencement (SEO), thème clair/sombre, articles de blog et page 404. C’est le seul choix qui permet le design et les fonctionnalités ci-dessous.' : 'Le modèle officiel Astro, inchangé ; AlphaRust ajoute seulement la configuration qualité, la documentation et le thème.'));
+    const start = h('fieldset', {}, h('legend', {}, 'Type de projet'), radioGroup('template', a.template, o.template, (v) => change(() => (a.template = v), { rebuild: true }), 'tpl'),
+      h('p', { class: 'hint' }, a.template === 'alpharust' ? 'Un projet Astro officiel auquel AlphaRust ajoute un site prêt à l’emploi : pages, référencement, thème clair/sombre, blog et page 404. C’est le seul choix qui permet le design, les langues et les fonctionnalités ci-dessous.' : 'Le modèle officiel d’Astro tel quel ; AlphaRust ajoute seulement les réglages qualité, la documentation et le thème.'));
     const tech = h('div', {},
       h('fieldset', {}, h('legend', {}, 'Gestionnaire de paquets'), radioGroup('pm', a.package_manager, o.package_manager, (v) => change(() => (a.package_manager = v)), 'pm')),
       h('fieldset', {}, h('legend', {}, 'TypeScript'), radioGroup('ts', a.typescript, o.typescript, (v) => change(() => (a.typescript = v)), 'ts'),
@@ -1124,17 +1203,24 @@ function frameworkParts(G, o, change) {
   if (G.framework === 'laravel') {
     const l = G.laravel;
     const hasKit = l.starter !== 'none';
-    const start = h('fieldset', {}, h('legend', {}, 'Contenu de départ'), h('div', { class: 'options' }, o.starter.map((s) =>
-      h('label', { class: 'radio' }, h('input', { type: 'radio', name: 'starter', value: s.id, checked: l.starter === s.id, 'data-k': `st:${s.id}`, onchange: () => change(() => {
-        l.starter = s.id;
-        if (s.id === 'none') { l.dark = false; l.pest = false; }
-        if (s.id !== 'none') { l.ui = false; l.ui_mode = 'off'; l.auth = false; }
-        if (s.id === 'breeze-api') l.dark = false;
-      }, { rebuild: true }) }), h('span', {}, s.label)))));
+    const kinds = [
+      { id: 'empty', label: (o.starter.find((s) => s.id === 'none') || {}).label || 'Projet vide' },
+      { id: 'vitrine', label: 'Site vitrine (pages, blog, services, contact)' },
+      ...o.starter.filter((s) => s.id !== 'none'),
+    ];
+    const current = hasKit ? l.starter : siteMode(l) !== 'off' ? 'vitrine' : 'empty';
+    const start = h('fieldset', {}, h('legend', {}, 'Type de projet'),
+      radioGroup('lkind', current, kinds, (v) => change(() => {
+        l.starter = v === 'empty' || v === 'vitrine' ? 'none' : v;
+        if (v === 'vitrine') { if (siteMode(l) === 'off') l.ui_mode = 'css'; } else { l.ui_mode = 'off'; l.auth = false; }
+        if (l.starter === 'none') { l.dark = false; l.pest = false; }
+        if (l.starter === 'breeze-api') l.dark = false;
+      }, { rebuild: true }), 'lkind'),
+      h('p', { class: 'hint' }, hasKit ? 'Application Laravel avec pages de connexion et d’inscription fournies par le kit officiel Breeze.' : current === 'vitrine' ? 'Un site vitrine prêt à l’emploi : accueil, à propos, services, blog et contact.' : 'Le projet Laravel officiel, sans rien d’autre.'));
     const features = h('div', {},
       h('fieldset', {}, h('legend', {}, 'Base de données'), radioGroup('db', l.database, o.database, (v) => change(() => (l.database = v)), 'db'),
         h('p', { class: 'hint' }, l.database === 'sqlite' ? 'SQLite : migrations et données d’exemple exécutées pendant la génération.' : l.database === 'sqlsrv' ? 'SQL Server : extension PHP pdo_sqlsrv requise ; la base doit exister.' : 'La base doit exister : migrations non exécutées. Mot de passe à renseigner dans .env.')),
-      siteMode(l) !== 'off' ? checkbox('Comptes du site (Fortify)', 'Connexion, inscription, Mon compte', l.auth, (v) => change(() => (l.auth = v)), { key: 'lauth' }) : null);
+      siteMode(l) !== 'off' ? h('fieldset', {}, h('legend', {}, 'Comptes utilisateurs (connexion, inscription)'), checkbox('Activer les comptes du site (Laravel Fortify)', 'Connexion, inscription, page « Mon compte »', l.auth, (v) => change(() => (l.auth = v)), { key: 'lauth' })) : null);
     const tech = h('div', { class: 'options' },
       checkbox('Mode sombre (Breeze)', null, l.dark, (v) => change(() => (l.dark = v)), { key: 'dark', disabled: !hasKit || l.starter === 'breeze-api' }),
       checkbox('Pest au lieu de PHPUnit', 'Kit Breeze uniquement', l.pest, (v) => change(() => (l.pest = v)), { key: 'pest', disabled: !hasKit }),
@@ -1143,10 +1229,19 @@ function frameworkParts(G, o, change) {
   }
   if (G.framework === 'wagtail') {
     const w = G.wagtail;
+    const wcur = siteMode(w) !== 'off' ? 'vitrine' : 'empty';
+    const wstart = h('fieldset', {}, h('legend', {}, 'Type de projet'),
+      radioGroup('wkind', wcur, [
+        { id: 'empty', label: 'Projet vide (squelette officiel Wagtail)' },
+        { id: 'vitrine', label: 'Site vitrine (pages, blog, services, contact)' },
+      ], (v) => change(() => {
+        if (v === 'vitrine') { if (siteMode(w) === 'off') w.ui_mode = 'css'; } else { w.ui_mode = 'off'; w.auth = false; }
+      }, { rebuild: true }), 'wkind'),
+      h('p', { class: 'hint' }, wcur === 'vitrine' ? 'Un site vitrine dont les pages se modifient depuis l’administration de Wagtail.' : 'Le projet Wagtail officiel, sans rien d’autre.'));
     const features = h('div', {},
       h('fieldset', {}, h('legend', {}, 'Base de données'), radioGroup('wdb', w.database || 'sqlite', o.database || [{ id: 'sqlite', label: 'SQLite' }, { id: 'postgres', label: 'PostgreSQL' }, { id: 'mysql', label: 'MySQL' }], (v) => change(() => (w.database = v), { rebuild: true }), 'wdb'),
         h('p', { class: 'hint' }, (w.database || 'sqlite') === 'sqlite' ? 'SQLite : fichier db.sqlite3, migrations pendant la génération.' : 'Pilote officiel installé (psycopg ou mysqlclient). La base doit exister ; mot de passe dans .env. Oracle n’est pas proposé (client trop lourd).')),
-      siteMode(w) !== 'off' ? checkbox('Comptes du site (auth Django)', 'Connexion, inscription, Mon compte', w.auth, (v) => change(() => (w.auth = v)), { key: 'wauth' }) : null);
+      siteMode(w) !== 'off' ? h('fieldset', {}, h('legend', {}, 'Comptes utilisateurs (connexion, inscription)'), checkbox('Activer les comptes du site (authentification Django)', 'Connexion, inscription, page « Mon compte »', w.auth, (v) => change(() => (w.auth = v)), { key: 'wauth' })) : null);
     const tech = h('div', {},
       h('div', { class: 'field' },
         h('label', { for: 'f-pkgs' }, 'Paquets pip supplémentaires'),
@@ -1154,7 +1249,7 @@ function frameworkParts(G, o, change) {
         h('p', { class: 'hint' }, 'Séparés par des espaces ou virgules ; ajoutés à requirements.txt. Un venv Python est toujours créé (.venv).')),
       checkbox('Exécuter les migrations', 'manage.py migrate', w.migrate, (v) => change(() => (w.migrate = v)), { key: 'migrate' }),
       !G.install ? h('div', { class: 'callout warn' }, 'Wagtail exige l’installation : `wagtail start` a besoin de wagtail dans le venv.') : null);
-    return { start: null, features, tech };
+    return { start: wstart, features, tech };
   }
   const r = G.rust;
   return {
@@ -1749,7 +1844,7 @@ async function viewCheckers(main) {
     if (!f.length) grid.append(h('div', { class: 'card empty' }, 'Aucun checker.'));
     f.forEach((c) => grid.append(h('div', { class: 'card card-pad' }, h('h3', { class: 'mono' }, c.name), h('p', { class: 'muted' }, c.description))));
   };
-  clear(main).append(h('div', { class: 'stack' }, h('p', { class: 'page-intro' }, 'Les checkers sont des analyses sémantiques en Rust que les règles Markdown appellent via `checker:` (au-delà des expressions régulières).'),
+  clear(main).append(h('div', { class: 'stack' }, h('p', { class: 'page-intro' }, 'Un checker est une analyse prête à l’emploi (par exemple « une image doit avoir un texte alternatif »). Vos règles peuvent s’en servir : « Nouvelle règle » › type « Checker paramétré ».'),
     h('div', { class: 'toolbar' }, h('input', { type: 'search', class: 'grow', 'aria-label': 'Filtrer les checkers', placeholder: 'Filtrer…', oninput: (e) => draw(e.target.value) })), grid));
   draw('');
 }
@@ -1780,7 +1875,7 @@ async function doctorCards(out) {
   out.append(grid);
 }
 
-const WORKSHOP_TABS = [['starters', 'Starters'], ['profiles', 'Profils de règles'], ['tools', 'Outils']];
+const WORKSHOP_TABS = [['starters', 'Modèles'], ['profiles', 'Profils de règles'], ['tools', 'Outils']];
 
 async function viewWorkshop(main, params) {
   const tab = WORKSHOP_TABS.some(([id]) => id === params.arg) ? params.arg : 'starters';
@@ -1802,9 +1897,9 @@ async function viewWorkshop(main, params) {
 
   if (tab === 'starters') {
     body.append(
-      h('p', { class: 'page-intro' }, 'Un starter est un projet type complet (framework, base de données, comptes, langues, design…). Créez-en depuis le formulaire « Générer un projet » avec « Enregistrer cette configuration comme starter ». Vous pouvez aussi déposer un fichier .json dans le dossier starters/.'),
+      h('p', { class: 'page-intro' }, 'Un modèle est un projet type complet (framework, type de projet, design, langues, base de données, comptes…). Créez-en depuis « Générer un projet » avec « Enregistrer cette configuration comme modèle ». Vous pouvez aussi déposer un fichier .json dans le dossier starters/.'),
       h('div', { class: 'table-wrap' }, h('table', {},
-        h('thead', {}, h('tr', {}, h('th', {}, 'Starter'), h('th', {}, 'Framework'), h('th', {}, 'Origine'), h('th', {}, ''))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Modèle'), h('th', {}, 'Framework'), h('th', {}, 'Origine'), h('th', {}, ''))),
         h('tbody', {}, lib.starters.map((s) => h('tr', {},
           h('td', {}, h('strong', {}, s.label), h('div', { class: 'muted small' }, s.description)),
           h('td', {}, frameworkBadge(s.framework)),
@@ -1814,8 +1909,8 @@ async function viewWorkshop(main, params) {
             s.source === 'personnel' ? [
               lib.can_promote ? h('button', { type: 'button', class: 'btn small', onclick: place('starter', s.id) }, 'Ajouter au dépôt') : null,
               h('button', { type: 'button', class: 'btn small danger', onclick: async () => {
-                if (!confirm(`Supprimer le starter « ${s.label} » ?`)) return;
-                try { await api(`/api/starters/${encodeURIComponent(s.id)}`, { method: 'DELETE' }); toast('Starter supprimé', 'ok'); route_refresh(); } catch (e) { toast(e.message, 'err'); }
+                if (!confirm(`Supprimer le modèle « ${s.label} » ?`)) return;
+                try { await api(`/api/starters/${encodeURIComponent(s.id)}`, { method: 'DELETE' }); toast('Modèle supprimé', 'ok'); route_refresh(); } catch (e) { toast(e.message, 'err'); }
               } }, 'Supprimer')] : null))))))),
       where);
   } else if (tab === 'profiles') {
@@ -1887,6 +1982,18 @@ async function boot() {
   }
   $('#version').textContent = `v${S.meta.version}`;
   $('#cwd').textContent = S.meta.cwd;
+  // Rechargement de la page (adresse sans partie « # ») : on revient à la génération en cours, sinon à la dernière page.
+  if (!location.hash.replace(/^#\/?/, '')) {
+    try {
+      const jobs = await api('/api/jobs');
+      const running = jobs.find((j) => j.status === 'running');
+      const last = sessionStorage.getItem('alpharust.route');
+      if (running) location.hash = `#/jobs/${running.id}`;
+      else if (last) location.hash = last;
+    } catch {
+      /* sans reprise : tableau de bord */
+    }
+  }
   window.addEventListener('hashchange', route);
   route();
 }

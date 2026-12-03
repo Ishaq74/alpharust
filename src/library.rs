@@ -137,7 +137,7 @@ pub fn builtin_starters() -> Vec<Starter> {
     out.push(builtin_starter(
         "astro-vide",
         "Astro : projet vide",
-        "Le modèle officiel « minimal » d'Astro, avec la configuration qualité AlphaRust.",
+        "Le modèle vide officiel d'Astro, avec les réglages qualité AlphaRust.",
         Options::Astro(AstroOptions {
             template: Template::Minimal,
             ..AstroOptions::default()
@@ -146,13 +146,13 @@ pub fn builtin_starters() -> Vec<Starter> {
     out.push(builtin_starter(
         "laravel-vide",
         "Laravel : projet vide",
-        "Le squelette officiel `laravel/laravel`, SQLite, migrations et tests exécutés.",
+        "Le projet Laravel officiel, base SQLite, tests inclus.",
         Options::Laravel(LaravelOptions::default()),
     ));
     out.push(builtin_starter(
         "laravel-vitrine",
         "Laravel : site vitrine CSS pur",
-        "Site vitrine (pages, blog, services, contact) en CSS pur, sans Tailwind, fr et en.",
+        "Site vitrine (accueil, à propos, services, blog, contact) en CSS pur, français et anglais.",
         Options::Laravel(LaravelOptions {
             ui: true,
             kit: true,
@@ -162,7 +162,7 @@ pub fn builtin_starters() -> Vec<Starter> {
     out.push(builtin_starter(
         "laravel-vitrine-comptes",
         "Laravel : vitrine Starwind avec comptes",
-        "Site vitrine Tailwind + Starwind, comptes (Fortify), fr et en.",
+        "Site vitrine avec Tailwind et composants Starwind, comptes utilisateurs, français et anglais.",
         Options::Laravel(LaravelOptions {
             ui: true,
             kit: true,
@@ -174,13 +174,13 @@ pub fn builtin_starters() -> Vec<Starter> {
     out.push(builtin_starter(
         "wagtail-vide",
         "Wagtail : projet vide",
-        "Un CMS Wagtail créé par `wagtail start`, SQLite, migrations exécutées.",
+        "Le projet Wagtail officiel, base SQLite.",
         Options::Wagtail(WagtailOptions::default()),
     ));
     out.push(builtin_starter(
         "wagtail-vitrine",
         "Wagtail : site vitrine CSS pur",
-        "Site vitrine éditable dans l'admin Wagtail, CSS pur, fr et en.",
+        "Site vitrine modifiable depuis l'administration Wagtail, CSS pur, français et anglais.",
         Options::Wagtail(WagtailOptions {
             ui: true,
             kit: true,
@@ -190,7 +190,7 @@ pub fn builtin_starters() -> Vec<Starter> {
     out.push(builtin_starter(
         "rust-bin",
         "Rust : application",
-        "Un crate binaire créé par `cargo new`, avec tests, rustfmt et clippy.",
+        "Un programme Rust avec tests, mise en forme et contrôle qualité.",
         Options::Rust(Default::default()),
     ));
     out

@@ -256,7 +256,7 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
     steps.push(Step::internal(
         "layer",
         Phase::Layer,
-        "Appliquer la couche AlphaRust (config qualité, docs, tests, .gitignore)",
+        "Ajouter les fichiers AlphaRust (réglages qualité, documentation, tests)",
         Internal::Layer(if o.ui {
             let mut v = vec!["common", "wagtail"];
             if o.kit {

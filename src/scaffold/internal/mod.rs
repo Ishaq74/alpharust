@@ -142,6 +142,11 @@ pub fn build_ctx(req: &Request, plan: &Plan) -> Result<Ctx> {
         }
     }
     ctx.flag("smtp", req.effective_smtp().is_some());
+    // un drapeau `mod_<id>` par module du site : les templates l'utilisent pour inclure ou retirer ses pages
+    let active = req.active_modules();
+    for m in crate::modules::MODULES {
+        ctx.flag(&format!("mod_{}", m.id), active.iter().any(|a| a == m.id));
+    }
     Ok(ctx)
 }
 

@@ -560,7 +560,7 @@ fn langs_is_the_single_language_option_and_i18n_a_deprecated_alias() {
         "--dry-run",
     ]));
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("i18n"), "{out}");
+    assert!(out.contains("langues"), "{out}");
     assert!(!err.contains("déprécié"), "{err}");
     let (out2, err, code) = text(&run(&[
         "generate",

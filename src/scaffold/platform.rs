@@ -40,7 +40,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         id: "vitrine",
         label: "Site vitrine",
-        description: "Site statique Tailwind + Starwind et MDX, sans serveur (ajoutez `--integration sitemap --site <url>`).",
+        description: "Site vitrine statique avec Tailwind et composants Starwind, contenu en MDX. Aucun serveur à héberger.",
         flags: "--ui starwind --integration mdx --ci",
         ui: UiKit::Starwind,
         database: Db::None,
@@ -53,7 +53,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         id: "blog-i18n",
         label: "Blog multilingue",
-        description: "Blog avec MDX et routage i18n (fr, en), rendu statique.",
+        description: "Blog en français et en anglais, articles en MDX, sans serveur à héberger.",
         flags: "--i18n fr,en --integration mdx --ci",
         ui: UiKit::None,
         database: Db::None,
@@ -66,7 +66,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         id: "app-auth",
         label: "Application avec comptes",
-        description: "Starwind, SQLite, Better Auth (rôle admin), journal d'audit, Docker et CI.",
+        description: "Application avec comptes : connexion, inscription, administrateur, base SQLite, Docker et contrôle automatique sur GitHub.",
         flags: "--ui starwind --db sqlite --auth --auth-plugin admin --docker --ci",
         ui: UiKit::Starwind,
         database: Db::Sqlite,
@@ -78,8 +78,8 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         id: "saas-pg",
-        label: "Plateforme PostgreSQL",
-        description: "Starwind, PostgreSQL, Better Auth (admin, username, organization), i18n fr/en, Docker et CI.",
+        label: "Plateforme avec organisations",
+        description: "Comptes (administrateur, pseudo, organisations), base PostgreSQL, français et anglais, Docker et contrôle automatique sur GitHub.",
         flags: "--ui starwind --db postgres --auth --auth-plugin admin,username,organization --i18n fr,en --docker --ci",
         ui: UiKit::Starwind,
         database: Db::Postgres,
@@ -92,7 +92,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         id: "css-pur",
         label: "Site en CSS pur",
-        description: "Design en CSS pur (sans Tailwind) avec tous les composants, couleurs WCAG, fr et en, base SQLite et comptes.",
+        description: "Design en CSS pur (sans Tailwind), comptes, base SQLite, français et anglais.",
         flags: "--ui css --db sqlite --auth --i18n fr,en",
         ui: UiKit::Concordia,
         database: Db::Sqlite,

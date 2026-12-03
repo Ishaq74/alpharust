@@ -39,12 +39,12 @@ impl Starter {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Starter::None => "Aucun (squelette Laravel)",
-            Starter::BreezeBlade => "Breeze · Blade",
-            Starter::BreezeLivewire => "Breeze · Livewire",
-            Starter::BreezeReact => "Breeze · React (Inertia)",
-            Starter::BreezeVue => "Breeze · Vue (Inertia)",
-            Starter::BreezeApi => "Breeze · API",
+            Starter::None => "Projet vide (squelette officiel Laravel)",
+            Starter::BreezeBlade => "Application avec connexion : Breeze + Blade",
+            Starter::BreezeLivewire => "Application avec connexion : Breeze + Livewire",
+            Starter::BreezeReact => "Application avec connexion : Breeze + React",
+            Starter::BreezeVue => "Application avec connexion : Breeze + Vue",
+            Starter::BreezeApi => "API avec connexion : Breeze (sans interface)",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -355,7 +355,7 @@ pub fn steps(req: &Request, o: &LaravelOptions) -> Vec<Step> {
     steps.push(Step::internal(
         "layer",
         Phase::Layer,
-        "Appliquer la couche AlphaRust (pages, modèle, migration, tests, docs)",
+        "Ajouter les fichiers AlphaRust (pages, modèle, migration, tests, documentation)",
         Internal::Layer(if o.ui {
             let mut v = vec!["common", "laravel"];
             if o.kit {

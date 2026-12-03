@@ -307,7 +307,14 @@ async fn post_requires_a_local_origin() {
 #[tokio::test]
 async fn rules_api_supports_listing_and_detail() {
     let rules = get("/api/rules").await.json();
-    assert_eq!(rules.as_array().unwrap().len(), 98);
+    // les règles personnelles créées par les autres tests ne comptent pas
+    let shipped = rules
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["source"] != "personnel")
+        .count();
+    assert_eq!(shipped, 98);
     let first = &rules[0];
     for k in [
         "id", "name", "category", "severity", "apply", "kind", "message",

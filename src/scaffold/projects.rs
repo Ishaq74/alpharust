@@ -189,6 +189,9 @@ fn features(framework: Framework, o: &Value) -> Vec<String> {
             }
         }
     }
+    for m in list("modules") {
+        f.push(format!("module {m}"));
+    }
     f
 }
 

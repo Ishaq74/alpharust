@@ -291,23 +291,51 @@ fn site_langs() -> Vec<Value> {
         .collect()
 }
 
+/// Composants du design kit (contrat `catalog.toml`) : mêmes noms en Starwind, CSS pur, Blade et gabarits Django.
+fn component_catalog() -> Vec<Value> {
+    let Some((_, raw)) = crate::scaffold::layer::files("design-kit")
+        .into_iter()
+        .find(|(p, _)| p == "catalog.toml")
+    else {
+        return Vec::new();
+    };
+    let Ok(doc) = toml::from_str::<toml::Value>(raw) else {
+        return Vec::new();
+    };
+    doc.get("component")
+        .and_then(toml::Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|c| {
+                    let name = c.get("name")?.as_str()?;
+                    let parts = c
+                        .get("parts")
+                        .and_then(toml::Value::as_array)
+                        .map_or(0, Vec::len);
+                    Some(json!({ "name": name, "kind": c.get("kind").and_then(toml::Value::as_str).unwrap_or("css"), "parts": parts }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn framework_schema() -> Value {
     json!([
         {
             "id": "astro", "label": Framework::Astro.label(), "tool": Framework::Astro.official_tool(),
-            "description": "Site statique ou hybride : create-astro officiel, intégrations via `astro add`, types vérifiés par `astro check`.",
+            "description": "Sites web rapides : vitrine, blog, application. Créé avec l'outil officiel Astro.",
             "options": {
                 "package_manager": PackageManager::ALL.iter().map(|p| p.id()).collect::<Vec<_>>(),
                 "template": Template::ALL.iter().map(|t| json!({
                     "id": t.id(),
-                    "label": match t { Template::Alpharust => "Site complet AlphaRust (pages, SEO, thème clair/sombre, blog)", Template::Minimal => "Projet vide (modèle officiel « minimal »)", Template::Basics => "Exemple officiel (« basics »)", Template::Blog => "Blog officiel (« blog »)" },
+                    "label": match t { Template::Alpharust => "Site complet AlphaRust (pages, référencement, thème clair/sombre, blog)", Template::Minimal => "Projet vide (modèle officiel d'Astro)", Template::Basics => "Exemple officiel d'Astro", Template::Blog => "Blog officiel d'Astro" },
                 })).collect::<Vec<_>>(),
                 "typescript": TsLevel::ALL.iter().map(|t| t.id()).collect::<Vec<_>>(),
                 "integrations": astro::INTEGRATIONS.iter().map(|(n, d)| json!({"id": n, "description": d})).collect::<Vec<_>>(),
                 "ui": [
-                    {"id": "none", "label": "Aucun (le CSS du modèle choisi)"},
+                    {"id": "none", "label": "Design simple fourni avec le projet"},
                     {"id": "starwind", "label": "Tailwind + composants Starwind (boutons, menus, formulaires…)"},
-                    {"id": "concordia", "label": "CSS pur, sans Tailwind (même jeu de composants, variantes de couleurs)"},
+                    {"id": "concordia", "label": "CSS pur, sans Tailwind (mêmes composants, jeux de couleurs au choix)"},
                 ],
                 "database": [
                     {"id": "none", "label": "Aucune"},
@@ -342,7 +370,7 @@ fn framework_schema() -> Value {
         },
         {
             "id": "laravel", "label": Framework::Laravel.label(), "tool": Framework::Laravel.official_tool(),
-            "description": "Application PHP : `composer create-project laravel/laravel`, kit Breeze optionnel, migrations et tests exécutés.",
+            "description": "Applications web en PHP (comptes, base de données, administration). Créé avec l'outil officiel Laravel.",
             "options": {
                 "starter": Starter::ALL.iter().map(|s| json!({"id": s.id(), "label": s.label()})).collect::<Vec<_>>(),
                 "database": Database::ALL.iter().map(|d| json!({"id": d.id(), "label": match d {
@@ -353,17 +381,16 @@ fn framework_schema() -> Value {
                     Database::Sqlsrv => "SQL Server (sqlsrv)",
                 }})).collect::<Vec<_>>(),
                 "ui": [
-                    {"id": "off", "label": "Pas de site : projet vide (squelette officiel)"},
-                    {"id": "none", "label": "Site vitrine sans design (vous apportez vos styles)"},
-                    {"id": "css", "label": "Site vitrine + CSS pur (sans Tailwind)"},
-                    {"id": "starwind", "label": "Site vitrine + Tailwind et composants Starwind"},
+                    {"id": "none", "label": "Sans design (vous apportez vos styles)"},
+                    {"id": "css", "label": "CSS pur, sans Tailwind"},
+                    {"id": "starwind", "label": "Tailwind + composants Starwind"},
                 ],
                 "site_langs": site_langs(),
             }
         },
         {
             "id": "wagtail", "label": Framework::Wagtail.label(), "tool": Framework::Wagtail.official_tool(),
-            "description": "CMS Django : venv Python, `pip install wagtail`, `wagtail start`, migrations, check et tests.",
+            "description": "Site dont les pages s'éditent depuis un espace d'administration (Python / Django). Créé avec l'outil officiel Wagtail.",
             "options": {
                 "database": crate::scaffold::wagtail::WagtailDb::ALL.iter().map(|d| json!({"id": d.id(), "label": match d {
                     crate::scaffold::wagtail::WagtailDb::Sqlite => "SQLite",
@@ -371,17 +398,16 @@ fn framework_schema() -> Value {
                     crate::scaffold::wagtail::WagtailDb::Mysql => "MySQL",
                 }})).collect::<Vec<_>>(),
                 "ui": [
-                    {"id": "off", "label": "Pas de site : projet vide (squelette officiel)"},
-                    {"id": "none", "label": "Site vitrine sans design (vous apportez vos styles)"},
-                    {"id": "css", "label": "Site vitrine + CSS pur (sans Tailwind)"},
-                    {"id": "starwind", "label": "Site vitrine + Tailwind et composants Starwind"},
+                    {"id": "none", "label": "Sans design (vous apportez vos styles)"},
+                    {"id": "css", "label": "CSS pur, sans Tailwind"},
+                    {"id": "starwind", "label": "Tailwind + composants Starwind"},
                 ],
                 "site_langs": site_langs(),
             }
         },
         {
             "id": "rust", "label": Framework::Rust.label(), "tool": Framework::Rust.official_tool(),
-            "description": "Crate Rust : `cargo new`, dépendances via `cargo add`, tests, rustfmt et clippy.",
+            "description": "Programme ou bibliothèque en Rust. Créé avec l'outil officiel cargo.",
             "options": {
                 "kind": ["bin", "lib"],
                 "edition": ["2018", "2021", "2024"],
@@ -414,6 +440,8 @@ async fn api_meta() -> Response {
             "checkers": crate::checkers::catalog().len(),
             "profiles": profiles,
             "frameworks": framework_schema(),
+            "components": component_catalog(),
+            "modules": crate::modules::describe(),
         })
     })
     .await
