@@ -28,7 +28,7 @@ Trois niveaux, un seul mécanisme de couches (`src/library.rs`) :
   est donc celui que la CLI, l'assistant et la GUI produisent déjà : aucun second modèle à maintenir.
 - À l'enregistrement la demande est désérialisée et validée avec un nom d'essai : un starter invalide n'existe jamais.
 - `alpharust starters` les liste, `alpharust create <starter> <nom>` crée le projet ; la GUI les propose en tête du formulaire
-  (« 1. Point de départ ») et les remplit en un clic.
+  (« Partir d'un modèle enregistré », sous le nom du projet, filtré sur le framework choisi) et les remplit en un clic.
 
 ### Règles et checkers
 

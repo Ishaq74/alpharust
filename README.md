@@ -174,7 +174,7 @@ dossier étranger), `--no-install`, `--no-verify`, `--no-git`, `--dry-run` (plan
 
 | Option | Astro | Laravel | Wagtail | Rust |
 |--------|:-----:|:-------:|:-------:|:----:|
-| `--preset <id>` (`vitrine`, `blog-i18n`, `app-auth`, `saas-pg`, `concordia`) | ✔ | | | |
+| `--preset <id>` (`vitrine`, `blog-i18n`, `app-auth`, `saas-pg`, `css-pur`) | ✔ | | | |
 | `--pm npm\|pnpm\|yarn\|bun`, `--template alpharust\|minimal\|basics\|blog`, `--ts base\|strict\|strictest` | ✔ | | | |
 | `-i/--integration tailwind,mdx,sitemap,react,vue,svelte`, `--site <url>`, `--no-typecheck` | ✔ | | | |
 | `--ui` | `none`, `starwind`, `concordia` | `none`, `css`, `starwind` | `none`, `css`, `starwind` | |

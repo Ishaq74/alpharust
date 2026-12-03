@@ -689,26 +689,45 @@ async function viewGenerate(main, route) {
         e.currentTarget.disabled = false;
       }
     } }, 'Enregistrer le starter'))));
-    return h('div', { class: 'stack' },
-      h('p', { class: 'hint' }, 'Un starter est un projet type : il remplit tout le formulaire. Partez d’un modèle fourni, d’un des vôtres, ou d’un projet vide, puis ajustez. Les modules (blog, boutique…) arrivent par la suite, sur le framework choisi.'),
-      h('div', { class: 'preset-grid' }, list.map((s) =>
-        h('button', { type: 'button', class: 'preset', 'aria-pressed': s.id === activeStarter ? 'true' : 'false', 'data-k': `starter:${s.id}`, onclick: () => change(() => useStarter(s), { rebuild: true }) },
-          h('strong', {}, s.label),
-          h('span', { class: 'desc' }, s.description),
-          h('span', { class: 'row' }, h('span', { class: 'badge accent' }, fwLabel(s.framework)), h('span', { class: `badge ${s.source === 'personnel' ? 'ok' : 'outline'}` }, s.source))))),
-      saveBox,
-      h('p', { class: 'hint' }, 'Gérer vos starters, règles et profils : ', h('a', { href: '#/workshop/starters' }, 'Atelier'), '.'));
+    // modèles du framework choisi seulement, dans une liste compacte (le framework reste le premier choix)
+    const mine = list.filter((s) => s.framework === G.framework);
+    const pick = h('select', { 'aria-label': 'Modèle', 'data-k': 'starter-select', onchange: (e) => {
+      const s = mine.find((x) => x.id === e.target.value);
+      if (s) change(() => useStarter(s), { rebuild: true });
+    } },
+      h('option', { value: '' }, mine.length ? 'Choisir un modèle…' : 'Aucun modèle pour ce framework'),
+      mine.map((s) => h('option', { value: s.id, selected: s.id === activeStarter }, `${s.label} (${s.source})`)));
+    const current = mine.find((s) => s.id === activeStarter);
+    return h('details', { class: 'starter-box', open: !!current },
+      h('summary', {}, 'Partir d’un modèle enregistré (facultatif)'),
+      h('div', { class: 'stack' },
+        h('p', { class: 'hint' }, `Un modèle (starter) pré-coche toutes les fonctionnalités ${fwLabel(G.framework)} d’un coup ; vous pouvez ensuite tout modifier.`),
+        pick,
+        current ? h('p', { class: 'hint' }, current.description) : null,
+        saveBox,
+        h('p', { class: 'hint' }, 'Gérer vos modèles, règles et profils : ', h('a', { href: '#/workshop/starters' }, 'Atelier'), '.')));
+  }
+
+  const PLANNED_MODULES = [
+    ['Blog', 'articles, catégories, tags'], ['Services', 'fiches et tarifs'], ['Boutique', 'catalogue, panier, paiements, stocks, livraisons'],
+    ['Portfolio', 'réalisations'], ['Équipe', 'profils'], ['FAQ', 'questions fréquentes'], ['Témoignages', 'avis clients'],
+    ['Agenda', 'événements'], ['Contact', 'formulaire'], ['Cours', 'formations et leçons'], ['Commentaires et avis', 'modérés'],
+    ['Propositions d’articles', 'soumises par les lecteurs'], ['Organisations', 'multi-structures, membres et rôles'],
+  ];
+  function plannedModules() {
+    return h('fieldset', { disabled: true }, h('legend', {}, 'Modules du site (bientôt)'),
+      h('div', { class: 'options' }, PLANNED_MODULES.map(([label, desc]) => checkbox(label, desc, false, () => {}, { disabled: true }))),
+      h('p', { class: 'hint' }, 'Pas encore disponibles : le moteur de modules reste à construire (ADR 0021). Aujourd’hui le site vitrine contient déjà accueil, à propos, services, blog et contact, sans possibilité de les retirer.'));
   }
 
   function renderForm() {
     const fw = fwSchema(G.framework);
     const o = fw.options;
+    const parts = frameworkParts(G, o, change);
     clear(form);
     const nameInvalid = G.name && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(G.name.trim());
     append(form, [
-      h('div', { class: 'card-head' }, h('h2', {}, '1. Point de départ')),
-      h('div', { class: 'card-body' }, starterSection()),
-      h('div', { class: 'card-head' }, h('h2', {}, '2. Projet')),
+      h('div', { class: 'card-head' }, h('h2', {}, '1. Framework et nom')),
       h(
         'div',
         { class: 'card-body' },
@@ -753,10 +772,20 @@ async function viewGenerate(main, route) {
           }),
           h('p', { class: 'hint', id: 'f-name-hint' }, 'Lettres, chiffres, « - », « _ » et « . ». Le projet sera créé dans ', h('code', {}, `${S.projectsDir || 'sites'}/<nom>`), '.'),
         ),
+        parts.start,
+        starterSection(),
       ),
-      h('div', { class: 'card-head' }, h('h2', {}, `3. Configuration ${fw.label}`)),
-      h('div', { class: 'card-body' }, frameworkOptions(G, o, change), G.framework === 'rust' ? null : smtpOptions(G, o, change)),
-      h('div', { class: 'card-head' }, h('h2', {}, '4. Exécution')),
+      h('div', { class: 'card-head' }, h('h2', {}, '2. Design')),
+      h('div', { class: 'card-body' }, designOptions(G, o, change) || h('p', { class: 'hint' }, 'Pas de design à choisir : une application en ligne de commande n’a pas d’interface.')),
+      ...(languagesSection(G, o, change) ? [
+        h('div', { class: 'card-head' }, h('h2', {}, '3. Langues')),
+        h('div', { class: 'card-body' }, languagesSection(G, o, change)),
+      ] : []),
+      h('div', { class: 'card-head' }, h('h2', {}, '4. Fonctionnalités')),
+      h('div', { class: 'card-body' }, parts.features, G.framework === 'rust' ? null : [plannedModules(), smtpOptions(G, o, change)]),
+      h('div', { class: 'card-head' }, h('h2', {}, '5. Réglages techniques')),
+      h('div', { class: 'card-body' }, h('details', {}, h('summary', {}, 'Afficher les réglages (les valeurs par défaut conviennent à la plupart des projets)'), parts.tech)),
+      h('div', { class: 'card-head' }, h('h2', {}, '6. Exécution')),
       h(
         'div',
         { class: 'card-body' },
@@ -871,26 +900,82 @@ function toggleIn(list, id, on) {
   return on ? [...rest, id] : rest;
 }
 
+/** Section « Design » : l'apparence du site (kit de composants, couleurs de marque), séparée des fonctionnalités. */
+function designOptions(G, o, change) {
+  if (G.framework === 'astro') {
+    const a = G.astro;
+    const platform = a.template === 'alpharust';
+    const blocked = !platform || !G.install;
+    const why = !platform ? 'Le design demande le modèle « Site complet AlphaRust » (voir Fonctionnalités › Modèle de base).' : !G.install ? 'Le design demande l’installation des dépendances.' : null;
+    return h('div', {},
+      why ? h('div', { class: 'callout warn' }, why) : null,
+      h('fieldset', { disabled: blocked }, h('legend', {}, 'Kit de composants (boutons, menus, formulaires, fenêtres…)'),
+        radioGroup('ui', a.ui, o.ui, (v) => change(() => {
+          a.ui = v;
+          if (v === 'concordia') a.integrations = a.integrations.filter((x) => x !== 'tailwind');
+        }, { rebuild: true }), 'ui'),
+        a.ui === 'starwind' ? h('div', {},
+          h('p', { class: 'hint' }, 'Tailwind CSS avec la bibliothèque de composants Starwind (installée par son outil officiel ', h('code', {}, 'starwind init'), '). Les ', h('strong', {}, `${o.starwind_atoms.length} composants`), ' sont tous ajoutés dans ', h('code', {}, 'src/components/atoms'), '.'),
+          h('details', {}, h('summary', {}, 'Liste des composants'), h('p', { class: 'hint' }, o.starwind_atoms.join(', ')))) : null,
+        a.ui === 'concordia' ? cssPureOptions(a, o, change, blocked) : null),
+      h('fieldset', { disabled: !platform }, h('legend', {}, 'Couleurs de la marque'),
+        checkbox('Choisir mes couleurs', 'Trois couleurs (principale, secondaire, accent) ; les textes sont calculés pour rester lisibles (norme d’accessibilité WCAG). Écrites dans src/styles/themes/theme.css, quel que soit le design.', a.theme_on, (v) => change(() => (a.theme_on = v), { rebuild: true }), { key: 'theme', disabled: !platform }),
+        a.theme_on ? themePanel(a, change) : null));
+  }
+  if (G.framework === 'laravel' && G.laravel.starter === 'none') {
+    const l = G.laravel;
+    return h('fieldset', {}, h('legend', {}, 'Site vitrine et design'), radioGroup('lui', siteMode(l), o.ui, (v) => change(() => { l.ui_mode = v; if (v === 'off') l.auth = false; }, { rebuild: true }), 'lui'));
+  }
+  if (G.framework === 'wagtail') {
+    const w = G.wagtail;
+    return h('fieldset', {}, h('legend', {}, 'Site vitrine et design'), radioGroup('wui', siteMode(w), o.ui, (v) => change(() => { w.ui_mode = v; if (v === 'off') w.auth = false; }, { rebuild: true }), 'wui'));
+  }
+  return null;
+}
+
+/** Section « Langues » : site monolingue ou multilingue, puis choix des langues. Commun à tous les frameworks à site. */
+function languagesSection(G, o, change) {
+  let list;
+  let set;
+  let blocked = false;
+  let siteKit = true;
+  if (G.framework === 'astro') {
+    const a = G.astro;
+    blocked = a.template !== 'alpharust' || !G.install;
+    siteKit = a.ui !== 'none';
+    list = siteKit ? a.langs : a.i18n;
+    set = (v) => { if (siteKit) a.langs = v; else a.i18n = v; };
+  } else if (G.framework === 'laravel' || G.framework === 'wagtail') {
+    const s = G[G.framework];
+    if (siteMode(s) === 'off') return h('p', { class: 'hint' }, 'Les langues se choisissent avec un site vitrine : choisissez un design dans la section précédente.');
+    list = s.langs;
+    set = (v) => { s.langs = v; };
+  } else {
+    return null;
+  }
+  const multi = siteKit ? list.length > 1 : list.length > 0;
+  const mode = multi ? 'multi' : 'single';
+  const checks = siteKit
+    ? siteLangs(o, list, (v) => change(() => set(v), { rebuild: true }), 'lang')
+    : multiCheck(o.locales, list, (id, v) => change(() => set(toggleIn(list, id, v)), { rebuild: true }), 'loc', blocked);
+  return h('fieldset', { disabled: blocked },
+    h('legend', {}, 'Le site est…'),
+    radioGroup('langmode', mode, [
+      { id: 'single', label: 'dans une seule langue (français)' },
+      { id: 'multi', label: 'multilingue' },
+    ], (v) => change(() => set(v === 'multi' ? ['fr', 'en'] : siteKit ? ['fr'] : []), { rebuild: true }), 'langmode'),
+    multi ? checks : null,
+    multi && !siteKit && list.length === 1 ? h('p', { class: 'hint warn' }, 'Choisissez au moins deux langues (la première est la langue par défaut).') : null,
+    h('p', { class: 'hint' }, multi ? 'Messages traduits, adresses /en/, /es/… et sélecteur de langue ; l’arabe s’affiche de droite à gauche.' : 'Une seule langue : pas de préfixe dans les adresses ni de sélecteur de langue.'));
+}
+
 function platformOptions(G, o, change) {
   const a = G.astro;
   const platform = a.template === 'alpharust';
   const blocked = !platform || !G.install;
-  const why = !platform ? 'Ces fonctionnalités demandent le point de départ « Site complet AlphaRust ».' : !G.install ? 'Ces fonctionnalités demandent l’installation des dépendances.' : null;
+  const why = !platform ? 'Ces fonctionnalités demandent le modèle de base « Site complet AlphaRust ».' : !G.install ? 'Ces fonctionnalités demandent l’installation des dépendances.' : null;
   return h('div', { class: 'platform' },
-    h('h3', { class: 'subhead' }, 'Fonctionnalités du site'),
     why ? h('div', { class: 'callout warn' }, why) : null,
-    h('fieldset', { disabled: blocked }, h('legend', {}, 'Design de l’interface (boutons, menus, formulaires, fenêtres…)'),
-      radioGroup('ui', a.ui, o.ui, (v) => change(() => {
-        a.ui = v;
-        if (v === 'concordia') a.integrations = a.integrations.filter((x) => x !== 'tailwind');
-      }, { rebuild: true }), 'ui'),
-      a.ui === 'starwind' ? h('div', {},
-        h('p', { class: 'hint' }, 'Tailwind CSS avec la bibliothèque de composants Starwind (installée par son outil officiel ', h('code', {}, 'starwind init'), '). Les ', h('strong', {}, `${o.starwind_atoms.length} composants`), ' sont tous ajoutés dans ', h('code', {}, 'src/components/atoms'), '.'),
-        h('details', {}, h('summary', {}, 'Liste des composants'), h('p', { class: 'hint' }, o.starwind_atoms.join(', ')))) : null,
-      a.ui === 'concordia' ? concordiaOptions(a, o, change, blocked) : null),
-    h('fieldset', { disabled: !platform }, h('legend', {}, 'Couleurs de la marque'),
-      checkbox('Choisir mes couleurs', 'Trois couleurs (principale, secondaire, accent) ; les textes sont calculés pour rester lisibles (norme d’accessibilité WCAG). Écrites dans src/styles/themes/theme.css, quel que soit le design.', a.theme_on, (v) => change(() => (a.theme_on = v), { rebuild: true }), { key: 'theme', disabled: !platform }),
-      a.theme_on ? themePanel(a, change) : null),
     h('fieldset', { disabled: blocked }, h('legend', {}, 'Base de données'),
       radioGroup('db', a.database, o.database, (v) => change(() => {
         a.database = v;
@@ -909,10 +994,6 @@ function platformOptions(G, o, change) {
         if (!v) a.auth_plugins = [];
       }, { rebuild: true }), { key: 'auth' }),
       a.auth ? multiCheck(o.auth_plugins, a.auth_plugins, (id, v) => change(() => (a.auth_plugins = toggleIn(a.auth_plugins, id, v))), 'plg', blocked) : null),
-    a.ui !== 'none' && platform ? siteLangs(o, a.langs, (v) => change(() => (a.langs = v), { rebuild: true }), 'alang') : null,
-    a.ui !== 'none' ? null : h('fieldset', { disabled: blocked }, h('legend', {}, 'Langues du site'),
-      multiCheck(o.locales, a.i18n, (id, v) => change(() => (a.i18n = toggleIn(a.i18n, id, v)), { rebuild: true }), 'loc', blocked),
-      a.i18n.length === 1 ? h('p', { class: 'hint warn' }, 'Choisissez au moins deux langues (la première est la langue par défaut).') : h('p', { class: 'hint' }, 'Messages fr/en/es/ar, routage Astro, arabe en RTL, sélecteur de langue.')),
     h('fieldset', { disabled: blocked }, h('legend', {}, 'Mise en ligne'),
       h('div', { class: 'options' },
         checkbox('Fichiers Docker', 'Dockerfile + docker-compose pour héberger le site dans un conteneur', a.docker, (v) => change(() => (a.docker = v)), { key: 'docker' }),
@@ -920,7 +1001,7 @@ function platformOptions(G, o, change) {
   );
 }
 
-function concordiaOptions(a, o, change, blocked) {
+function cssPureOptions(a, o, change, blocked) {
   // « initial » (base) est toujours chargée ; seules les variantes optionnelles se choisissent.
   const variants = o.css_variants.filter((v) => v !== 'initial');
   return h('div', { class: 'concordia-box' },
@@ -999,22 +1080,21 @@ function smtpOptions(G, o, change) {
     ) : null);
 }
 
-function frameworkOptions(G, o, change) {
+/** Découpe les choix d'un framework en trois zones du formulaire : départ, fonctionnalités, réglages techniques. */
+function frameworkParts(G, o, change) {
   if (G.framework === 'astro') {
     const a = G.astro;
     const needsSite = a.integrations.includes('sitemap') || a.template === 'blog';
-    return h(
-      'div',
-      {},
+    const start = h('fieldset', {}, h('legend', {}, 'Contenu de départ'), radioGroup('template', a.template, o.template, (v) => change(() => (a.template = v), { rebuild: true }), 'tpl'),
+      h('p', { class: 'hint' }, a.template === 'alpharust' ? 'Le projet officiel Astro, complété par un site prêt à l’emploi : mise en page, référencement (SEO), thème clair/sombre, articles de blog et page 404. C’est le seul choix qui permet le design et les fonctionnalités ci-dessous.' : 'Le modèle officiel Astro, inchangé ; AlphaRust ajoute seulement la configuration qualité, la documentation et le thème.'));
+    const tech = h('div', {},
       h('fieldset', {}, h('legend', {}, 'Gestionnaire de paquets'), radioGroup('pm', a.package_manager, o.package_manager, (v) => change(() => (a.package_manager = v)), 'pm')),
-      h('fieldset', {}, h('legend', {}, 'Modèle de base du projet Astro'), radioGroup('template', a.template, o.template, (v) => change(() => (a.template = v), { rebuild: true }), 'tpl'),
-        h('p', { class: 'hint' }, a.template === 'alpharust' ? 'Le projet officiel Astro, complété par une structure de site prête à l’emploi : mise en page, référencement (SEO), thème clair/sombre, articles de blog et page 404. C’est le seul choix qui permet les options « Fonctionnalités du site » ci-dessous.' : 'Le modèle officiel Astro, inchangé ; AlphaRust ajoute seulement la configuration qualité, la documentation et le thème.')),
       h('fieldset', {}, h('legend', {}, 'TypeScript'), radioGroup('ts', a.typescript, o.typescript, (v) => change(() => (a.typescript = v)), 'ts'),
         h('p', { class: 'hint' }, 'Niveau de rigueur du contrôle des types : ', h('code', {}, a.typescript), ' (strict est un bon choix par défaut ; strictest est le plus exigeant).')),
       h(
         'fieldset',
         {},
-        h('legend', {}, 'Extensions Astro (ajoutées avec « astro add »)'),
+        h('legend', {}, 'Extensions (ajoutées avec « astro add »)'),
         h(
           'div',
           { class: 'options' },
@@ -1027,75 +1107,65 @@ function frameworkOptions(G, o, change) {
             }, { rebuild: true }), { key: `int:${i.id}`, disabled: blocked && !on });
           }),
         ),
-        !G.install ? h('p', { class: 'hint' }, 'Les intégrations exigent l’installation des dépendances.') : h('p', { class: 'hint' }, 'Un seul framework d’îlots à la fois (react, vue ou svelte).'),
+        !G.install ? h('p', { class: 'hint' }, 'Les extensions exigent l’installation des dépendances.') : h('p', { class: 'hint' }, 'Un seul framework d’îlots à la fois (react, vue ou svelte).'),
       ),
-      platformOptions(G, o, change),
       h(
         'div',
         { class: 'field' },
         h('label', { for: 'f-site' }, needsSite ? 'URL du site (requise)' : 'URL du site (optionnelle)'),
         // alpharust-ignore: no-hardcoded-urls
         h('input', { id: 'f-site', type: 'url', value: a.site, placeholder: 'https://exemple.com', autocomplete: 'off', oninput: (e) => change(() => (a.site = e.target.value)) }),
-        h('p', { class: 'hint' }, 'Écrite dans astro.config.mjs (', h('code', {}, 'site'), '). Exigée par l’intégration sitemap.'),
+        h('p', { class: 'hint' }, 'Écrite dans astro.config.mjs (', h('code', {}, 'site'), '). Exigée par l’extension sitemap.'),
       ),
       checkbox('Vérification des types', '@astrojs/check + typescript, puis astro check', a.typecheck, (v) => change(() => (a.typecheck = v)), { key: 'typecheck' }),
     );
+    return { start, features: platformOptions(G, o, change), tech };
   }
   if (G.framework === 'laravel') {
     const l = G.laravel;
     const hasKit = l.starter !== 'none';
-    return h(
-      'div',
-      {},
-      h('fieldset', {}, h('legend', {}, 'Kit de démarrage'), h('div', { class: 'options' }, o.starter.map((s) =>
-        h('label', { class: 'radio' }, h('input', { type: 'radio', name: 'starter', value: s.id, checked: l.starter === s.id, 'data-k': `st:${s.id}`, onchange: () => change(() => {
-          l.starter = s.id;
-          if (s.id === 'none') { l.dark = false; l.pest = false; }
-          if (s.id !== 'none') l.ui = false;
-          if (s.id === 'breeze-api') l.dark = false;
-        }, { rebuild: true }) }), h('span', {}, s.label))))),
+    const start = h('fieldset', {}, h('legend', {}, 'Contenu de départ'), h('div', { class: 'options' }, o.starter.map((s) =>
+      h('label', { class: 'radio' }, h('input', { type: 'radio', name: 'starter', value: s.id, checked: l.starter === s.id, 'data-k': `st:${s.id}`, onchange: () => change(() => {
+        l.starter = s.id;
+        if (s.id === 'none') { l.dark = false; l.pest = false; }
+        if (s.id !== 'none') { l.ui = false; l.ui_mode = 'off'; l.auth = false; }
+        if (s.id === 'breeze-api') l.dark = false;
+      }, { rebuild: true }) }), h('span', {}, s.label)))));
+    const features = h('div', {},
       h('fieldset', {}, h('legend', {}, 'Base de données'), radioGroup('db', l.database, o.database, (v) => change(() => (l.database = v)), 'db'),
         h('p', { class: 'hint' }, l.database === 'sqlite' ? 'SQLite : migrations et données d’exemple exécutées pendant la génération.' : l.database === 'sqlsrv' ? 'SQL Server : extension PHP pdo_sqlsrv requise ; la base doit exister.' : 'La base doit exister : migrations non exécutées. Mot de passe à renseigner dans .env.')),
-      hasKit ? null : h('fieldset', {}, h('legend', {}, 'Site vitrine'), radioGroup('lui', siteMode(l), o.ui, (v) => change(() => { l.ui_mode = v; if (v === 'off') l.auth = false; }, { rebuild: true }), 'lui')),
-      h('div', { class: 'options' },
-        checkbox('Mode sombre (Breeze)', null, l.dark, (v) => change(() => (l.dark = v)), { key: 'dark', disabled: !hasKit || l.starter === 'breeze-api' }),
-        checkbox('Pest au lieu de PHPUnit', 'Kit Breeze uniquement', l.pest, (v) => change(() => (l.pest = v)), { key: 'pest', disabled: !hasKit }),
-        checkbox('Compiler le front (npm)', 'npm install && npm run build même sans kit', l.frontend, (v) => change(() => (l.frontend = v)), { key: 'frontend' }),
-        siteMode(l) !== 'off' ? checkbox('Comptes du site (Fortify)', 'Connexion, inscription, Mon compte', l.auth, (v) => change(() => (l.auth = v)), { key: 'lauth' }) : null,
-      ),
-      siteMode(l) !== 'off' ? siteLangs(o, l.langs, (v) => change(() => (l.langs = v), { rebuild: true }), 'llang') : null,
-    );
+      siteMode(l) !== 'off' ? checkbox('Comptes du site (Fortify)', 'Connexion, inscription, Mon compte', l.auth, (v) => change(() => (l.auth = v)), { key: 'lauth' }) : null);
+    const tech = h('div', { class: 'options' },
+      checkbox('Mode sombre (Breeze)', null, l.dark, (v) => change(() => (l.dark = v)), { key: 'dark', disabled: !hasKit || l.starter === 'breeze-api' }),
+      checkbox('Pest au lieu de PHPUnit', 'Kit Breeze uniquement', l.pest, (v) => change(() => (l.pest = v)), { key: 'pest', disabled: !hasKit }),
+      checkbox('Compiler le front (npm)', 'npm install && npm run build même sans kit', l.frontend, (v) => change(() => (l.frontend = v)), { key: 'frontend' }));
+    return { start, features, tech };
   }
   if (G.framework === 'wagtail') {
     const w = G.wagtail;
-    return h(
-      'div',
-      {},
+    const features = h('div', {},
+      h('fieldset', {}, h('legend', {}, 'Base de données'), radioGroup('wdb', w.database || 'sqlite', o.database || [{ id: 'sqlite', label: 'SQLite' }, { id: 'postgres', label: 'PostgreSQL' }, { id: 'mysql', label: 'MySQL' }], (v) => change(() => (w.database = v), { rebuild: true }), 'wdb'),
+        h('p', { class: 'hint' }, (w.database || 'sqlite') === 'sqlite' ? 'SQLite : fichier db.sqlite3, migrations pendant la génération.' : 'Pilote officiel installé (psycopg ou mysqlclient). La base doit exister ; mot de passe dans .env. Oracle n’est pas proposé (client trop lourd).')),
+      siteMode(w) !== 'off' ? checkbox('Comptes du site (auth Django)', 'Connexion, inscription, Mon compte', w.auth, (v) => change(() => (w.auth = v)), { key: 'wauth' }) : null);
+    const tech = h('div', {},
       h('div', { class: 'field' },
         h('label', { for: 'f-pkgs' }, 'Paquets pip supplémentaires'),
         h('input', { id: 'f-pkgs', type: 'text', value: w.packages, placeholder: 'django-debug-toolbar, psycopg[binary]', autocomplete: 'off', spellcheck: 'false', oninput: (e) => change(() => (w.packages = e.target.value)) }),
         h('p', { class: 'hint' }, 'Séparés par des espaces ou virgules ; ajoutés à requirements.txt. Un venv Python est toujours créé (.venv).')),
-      h('fieldset', {}, h('legend', {}, 'Base de données'), radioGroup('wdb', w.database || 'sqlite', o.database || [{ id: 'sqlite', label: 'SQLite' }, { id: 'postgres', label: 'PostgreSQL' }, { id: 'mysql', label: 'MySQL' }], (v) => change(() => (w.database = v), { rebuild: true }), 'wdb'),
-        h('p', { class: 'hint' }, (w.database || 'sqlite') === 'sqlite' ? 'SQLite : fichier db.sqlite3, migrations pendant la génération.' : 'Pilote officiel installé (psycopg ou mysqlclient). La base doit exister ; mot de passe dans .env. Oracle n’est pas proposé (client trop lourd).')),
       checkbox('Exécuter les migrations', 'manage.py migrate', w.migrate, (v) => change(() => (w.migrate = v)), { key: 'migrate' }),
-      h('fieldset', {}, h('legend', {}, 'Site vitrine'), radioGroup('wui', siteMode(w), o.ui, (v) => change(() => { w.ui_mode = v; if (v === 'off') w.auth = false; }, { rebuild: true }), 'wui')),
-      siteMode(w) !== 'off' ? checkbox('Comptes du site (auth Django)', 'Connexion, inscription, Mon compte', w.auth, (v) => change(() => (w.auth = v)), { key: 'wauth' }) : null,
-      siteMode(w) !== 'off' ? siteLangs(o, w.langs, (v) => change(() => (w.langs = v), { rebuild: true }), 'wlang') : null,
-      !G.install ? h('div', { class: 'callout warn' }, 'Wagtail exige l’installation : `wagtail start` a besoin de wagtail dans le venv.') : null,
-    );
+      !G.install ? h('div', { class: 'callout warn' }, 'Wagtail exige l’installation : `wagtail start` a besoin de wagtail dans le venv.') : null);
+    return { start: null, features, tech };
   }
   const r = G.rust;
-  return h(
-    'div',
-    {},
-    h('fieldset', {}, h('legend', {}, 'Type de crate'), radioGroup('kind', r.kind, o.kind, (v) => change(() => (r.kind = v)), 'kind')),
-    h('fieldset', {}, h('legend', {}, 'Édition'), radioGroup('edition', r.edition || '', [{ id: '', label: 'défaut cargo' }, ...o.edition.map((e) => ({ id: e, label: e }))], (v) => change(() => (r.edition = v)), 'ed')),
-    h('fieldset', {}, h('legend', {}, 'Dépendances (cargo add)'), h('div', { class: 'options' }, o.deps.map((d) =>
+  return {
+    start: h('fieldset', {}, h('legend', {}, 'Type de crate'), radioGroup('kind', r.kind, o.kind, (v) => change(() => (r.kind = v)), 'kind')),
+    features: h('fieldset', {}, h('legend', {}, 'Dépendances (cargo add)'), h('div', { class: 'options' }, o.deps.map((d) =>
       checkbox(d.id, d.features.length ? `features : ${d.features.join(', ')}` : null, r.deps.includes(d.id), (v) => change(() => {
         r.deps = r.deps.filter((x) => x !== d.id);
         if (v) r.deps.push(d.id);
       }), { key: `dep:${d.id}` })))),
-  );
+    tech: h('fieldset', {}, h('legend', {}, 'Édition'), radioGroup('edition', r.edition || '', [{ id: '', label: 'défaut cargo' }, ...o.edition.map((e) => ({ id: e, label: e }))], (v) => change(() => (r.edition = v)), 'ed')),
+  };
 }
 
 function planView(plan, autoInstall) {

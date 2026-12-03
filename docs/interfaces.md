@@ -44,7 +44,7 @@ lien d'évitement, régions ARIA, `prefers-reduced-motion`.
 | Règles | Recherche instantanée (`/` focalise), filtres sévérité/catégorie/type, détail d'une règle ; **Nouvelle règle** : éditeur (regex ou checker + arguments), test en direct sur un extrait, exemples vérifiés à l'enregistrement, dupliquer une règle existante |
 | Checkers | Catalogue des checkers (réutilisables dans vos règles via « checker + arguments ») |
 | Atelier | **Starters** (utiliser, supprimer, ajouter au dépôt), **profils de règles** (créer, supprimer, ajouter au dépôt), **outils** (détection, installation de Node.js) |
-| Générer un projet | « 1. Point de départ » : un starter remplit tout le formulaire (fournis, dépôt, personnels, ou « projet vide ») et « Enregistrer cette configuration comme starter » crée le vôtre |
+| Générer un projet | Un seul fil : framework et nom (+ contenu de départ), design, langues, fonctionnalités, réglages techniques (repliés), exécution ; un modèle (starter) facultatif pré-remplit tout, et « Enregistrer cette configuration comme starter » crée le vôtre |
 
 ### API (JSON)
 

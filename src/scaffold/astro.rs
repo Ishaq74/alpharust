@@ -360,7 +360,7 @@ impl AstroOptions {
     pub fn kit_label(&self) -> &'static str {
         match (self.ui, self.has("tailwind")) {
             (UiKit::Starwind, _) => "Tailwind + Starwind UI",
-            (UiKit::Concordia, _) => "CSS Concordia",
+            (UiKit::Concordia, _) => "CSS pur",
             (UiKit::None, true) => "Tailwind",
             (UiKit::None, false) => "CSS simple",
         }
@@ -437,7 +437,7 @@ impl AstroOptions {
     pub fn validate(&self, install: bool) -> Result<()> {
         self.validate_platform(install)?;
         if (self.icons.is_some() || !self.langs.is_empty()) && !self.vitrine() {
-            bail!("--icons et --langs s'appliquent au site vitrine : ajoutez --ui starwind ou --ui concordia");
+            bail!("--icons et --langs s'appliquent au site vitrine : ajoutez --ui starwind ou --ui css");
         }
         if self.vitrine() {
             super::site::validate(&self.site_langs())?;
@@ -534,7 +534,7 @@ impl AstroOptions {
             bail!("le kit `concordia` est un système CSS sans Tailwind : retirer l'intégration tailwind ou choisir `--ui starwind`");
         }
         if !self.css_variants.is_empty() && self.ui != UiKit::Concordia {
-            bail!("--css-variant n'a de sens qu'avec `--ui concordia`");
+            bail!("--css-variant n'a de sens qu'avec `--ui css`");
         }
         if self.theme.is_some() && self.template != Template::Alpharust {
             bail!("--theme-* exige le template `alpharust` (le design system AlphaRust)");

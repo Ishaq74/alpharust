@@ -45,7 +45,8 @@ Courrier, bases, design et export : on peut tout choisir sans être bloqué (les
 - **Profils personnels** : sélection de motifs vérifiés contre les règles existantes ; fusionnés avec ceux du dépôt.
 - **Promotion** : « Ajouter au dépôt » déplace l'élément vers `starters/`, `rules/custom/` ou `profiles/` pour le versionner.
 - **Installation automatique de Node.js** depuis l'Atelier (bouton « Installer Node.js »), en plus de `--install-tools`.
-- Le formulaire de génération est réorganisé : 1. Point de départ · 2. Projet · 3. Configuration · 4. Exécution.
+- Le formulaire de génération suit un seul fil : 1. Framework et nom (+ contenu de départ, modèle facultatif) · 2. Design · 3. Langues (une seule langue ou multilingue) · 4. Fonctionnalités · 5. Réglages techniques (repliés) · 6. Exécution. Plus de « Options <framework> ».
+- Le nom « Concordia » disparaît de l'interface : « CSS pur » ; `--ui css` et le préréglage `css-pur` (les anciens noms restent acceptés).
 
 ### Audit de décembre 2026 (ADR 0020)
 

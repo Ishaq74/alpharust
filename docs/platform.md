@@ -13,7 +13,7 @@ est ensuite **vérifié pour de vrai** (`astro check`, `astro build`, `vitest`, 
 | Langues | `--i18n fr,en,es,ar` | routage i18n natif d'Astro (`prefixDefaultLocale: false`), arabe en RTL | parité des clés de messages (test) |
 | Déploiement | `--docker`, `--ci` | adaptateur `@astrojs/node` (`astro add node`) | Dockerfile, compose, workflow GitHub Actions |
 
-Préréglages : `alpharust presets` (`vitrine`, `blog-i18n`, `app-auth`, `saas-pg`, `concordia`) →
+Préréglages : `alpharust presets` (`vitrine`, `blog-i18n`, `app-auth`, `saas-pg`, `css-pur`) →
 `alpharust generate astro mon-site --preset saas-pg`. Les options explicites complètent ou remplacent le préréglage.
 
 Règles de compatibilité (refusées avant toute exécution) : briques plateforme ⇒ template `alpharust` et installation ;

@@ -632,7 +632,7 @@ fn request_from(framework: Framework, name: &str, o: &GenOpts) -> Result<Request
             a.integrations = o.integrations.clone();
             a.site = o.site.clone();
             a.typecheck = !o.no_typecheck;
-            if let Some(v) = parse_opt("--ui", &o.ui, UiKit::parse, "none, starwind, concordia")? {
+            if let Some(v) = parse_opt("--ui", &o.ui, UiKit::parse, "none, starwind, css")? {
                 a.ui = v;
             }
             if let Some(v) = parse_opt(

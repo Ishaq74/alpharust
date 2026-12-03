@@ -90,10 +90,10 @@ pub const PRESETS: &[Preset] = &[
         ci: true,
     },
     Preset {
-        id: "concordia",
-        label: "Site Concordia (CSS pur)",
-        description: "Système CSS Concordia complet, thème WCAG généré, i18n fr/en, base SQLite et comptes.",
-        flags: "--ui concordia --db sqlite --auth --i18n fr,en",
+        id: "css-pur",
+        label: "Site en CSS pur",
+        description: "Design en CSS pur (sans Tailwind) avec tous les composants, couleurs WCAG, fr et en, base SQLite et comptes.",
+        flags: "--ui css --db sqlite --auth --i18n fr,en",
         ui: UiKit::Concordia,
         database: Db::Sqlite,
         auth_plugins: Some(&[]),
@@ -106,7 +106,14 @@ pub const PRESETS: &[Preset] = &[
 
 impl Preset {
     pub fn find(id: &str) -> Option<&'static Preset> {
-        PRESETS.iter().find(|p| p.id == id.to_lowercase())
+        let id = id.to_lowercase();
+        // ancien nom du préréglage « site en CSS pur »
+        let id = if id == "concordia" {
+            "css-pur".to_string()
+        } else {
+            id
+        };
+        PRESETS.iter().find(|p| p.id == id)
     }
 
     /// Complète les options : seuls les champs encore à leur valeur par défaut sont renseignés
@@ -221,7 +228,11 @@ impl UiKit {
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|u| u.id() == s.to_lowercase())
+        let s = s.to_lowercase();
+        // `css` : nom courant du kit CSS pur ; `concordia` reste accepté
+        Self::ALL
+            .into_iter()
+            .find(|u| u.id() == s || (*u == UiKit::Concordia && s == "css"))
     }
 }
 
