@@ -261,7 +261,7 @@ function toolRow(t) {
     'div',
     { class: 'tool' },
     h('span', { class: `dot ${state}`, title: t.ok ? 'OK' : t.required ? 'Manquant' : 'Recommandé' }),
-    h('div', {}, h('strong', {}, t.label), ' ', h('span', { class: 'muted mono small' }, t.version || (t.found ? 'version inconnue' : 'introuvable'))),
+    h('div', {}, h('strong', {}, t.label), ' ', h('span', { class: 'muted mono small' }, (t.version || (t.found ? 'version inconnue' : 'introuvable')) + (t.via ? ` (via ${t.via})` : ''))),
     h('span', { class: 'muted small' }, t.min ? `≥ ${t.min}` : ''),
     t.ok ? null : h('p', { class: 'hint' }, t.hint),
   );
@@ -801,23 +801,23 @@ function platformOptions(G, o, change) {
   const a = G.astro;
   const platform = a.template === 'alpharust';
   const blocked = !platform || !G.install;
-  const why = !platform ? 'Les briques plateforme exigent le template « AlphaRust ».' : !G.install ? 'Les briques plateforme exigent l’installation des dépendances.' : null;
+  const why = !platform ? 'Ces fonctionnalités demandent le point de départ « Site complet AlphaRust ».' : !G.install ? 'Ces fonctionnalités demandent l’installation des dépendances.' : null;
   return h('div', { class: 'platform' },
-    h('h3', { class: 'subhead' }, 'Plateforme'),
+    h('h3', { class: 'subhead' }, 'Fonctionnalités du site'),
     why ? h('div', { class: 'callout warn' }, why) : null,
-    h('fieldset', { disabled: blocked }, h('legend', {}, 'Interface'),
+    h('fieldset', { disabled: blocked }, h('legend', {}, 'Design de l’interface (boutons, menus, formulaires, fenêtres…)'),
       radioGroup('ui', a.ui, o.ui, (v) => change(() => {
         a.ui = v;
         if (v === 'concordia') a.integrations = a.integrations.filter((x) => x !== 'tailwind');
       }, { rebuild: true }), 'ui'),
       a.ui === 'starwind' ? h('div', {},
-        h('p', { class: 'hint' }, 'Initialisé avec l’outil officiel ', h('code', {}, 'starwind init'), ' ; les ', h('strong', {}, `${o.starwind_atoms.length} composants`), ' d’atomic (', h('code', {}, 'src/components/atoms'), ') sont tous posés.'),
+        h('p', { class: 'hint' }, 'Tailwind CSS avec la bibliothèque de composants Starwind (installée par son outil officiel ', h('code', {}, 'starwind init'), '). Les ', h('strong', {}, `${o.starwind_atoms.length} composants`), ' sont tous ajoutés dans ', h('code', {}, 'src/components/atoms'), '.'),
         h('details', {}, h('summary', {}, 'Liste des composants'), h('p', { class: 'hint' }, o.starwind_atoms.join(', ')))) : null,
       a.ui === 'concordia' ? concordiaOptions(a, o, change, blocked) : null),
-    h('fieldset', { disabled: !platform }, h('legend', {}, 'Thème de marque (themes/theme.css)'),
-      checkbox('Générer la palette (contrôle WCAG)', 'Couleurs de marque + textes lisibles calculés comme dans themecsutomizer ; écrit dans src/styles/themes/theme.css, tous kits', a.theme_on, (v) => change(() => (a.theme_on = v), { rebuild: true }), { key: 'theme', disabled: !platform }),
+    h('fieldset', { disabled: !platform }, h('legend', {}, 'Couleurs de la marque'),
+      checkbox('Choisir mes couleurs', 'Trois couleurs (principale, secondaire, accent) ; les textes sont calculés pour rester lisibles (norme d’accessibilité WCAG). Écrites dans src/styles/themes/theme.css, quel que soit le design.', a.theme_on, (v) => change(() => (a.theme_on = v), { rebuild: true }), { key: 'theme', disabled: !platform }),
       a.theme_on ? themePanel(a, change) : null),
-    h('fieldset', { disabled: blocked }, h('legend', {}, 'Base de données (Drizzle ORM)'),
+    h('fieldset', { disabled: blocked }, h('legend', {}, 'Base de données'),
       radioGroup('db', a.database, o.database, (v) => change(() => {
         a.database = v;
         if (v === 'none') { a.auth = false; a.auth_plugins = []; }
@@ -828,21 +828,21 @@ function platformOptions(G, o, change) {
         h('p', { class: 'hint' }, 'Si renseignée, les migrations sont appliquées. Les identifiants sont masqués dans le manifeste.')) : null,
       a.database === 'sqlite' ? h('p', { class: 'hint' }, 'Fichier ', h('code', {}, 'data/<nom>.db'), ' ; migrations générées par drizzle-kit et appliquées.') : null,
       a.database === 'libsql' ? h('p', { class: 'hint' }, 'Fichier local ', h('code', {}, 'file:./data/<nom>.db'), ' ou base Turso. Jeton : ', h('code', {}, 'TURSO_AUTH_TOKEN'), ' dans ', h('code', {}, '.env'), '.') : null),
-    h('fieldset', { disabled: blocked }, h('legend', {}, 'Authentification (Better Auth)'),
-      checkbox('Comptes utilisateurs', 'Inscription, connexion, session, journal d’audit — schéma généré par `auth generate`', a.auth, (v) => change(() => {
+    h('fieldset', { disabled: blocked }, h('legend', {}, 'Comptes utilisateurs (connexion, inscription)'),
+      checkbox('Activer les comptes', 'Inscription, connexion, session, journal d’audit (bibliothèque Better Auth)', a.auth, (v) => change(() => {
         a.auth = v;
         if (v && a.database === 'none') a.database = 'sqlite';
         if (!v) a.auth_plugins = [];
       }, { rebuild: true }), { key: 'auth' }),
       a.auth ? multiCheck(o.auth_plugins, a.auth_plugins, (id, v) => change(() => (a.auth_plugins = toggleIn(a.auth_plugins, id, v))), 'plg', blocked) : null),
     a.ui !== 'none' && platform ? siteLangs(o, a.langs, (v) => change(() => (a.langs = v), { rebuild: true }), 'alang') : null,
-    a.ui !== 'none' ? null : h('fieldset', { disabled: blocked }, h('legend', {}, 'Langues (i18n)'),
+    a.ui !== 'none' ? null : h('fieldset', { disabled: blocked }, h('legend', {}, 'Langues du site'),
       multiCheck(o.locales, a.i18n, (id, v) => change(() => (a.i18n = toggleIn(a.i18n, id, v)), { rebuild: true }), 'loc', blocked),
       a.i18n.length === 1 ? h('p', { class: 'hint warn' }, 'Choisissez au moins deux langues (la première est la langue par défaut).') : h('p', { class: 'hint' }, 'Messages fr/en/es/ar, routage Astro, arabe en RTL, sélecteur de langue.')),
-    h('fieldset', { disabled: blocked }, h('legend', {}, 'Déploiement'),
+    h('fieldset', { disabled: blocked }, h('legend', {}, 'Mise en ligne'),
       h('div', { class: 'options' },
-        checkbox('Dockerfile + docker-compose', 'Adaptateur Node, image node:24, sonde /api/health', a.docker, (v) => change(() => (a.docker = v)), { key: 'docker' }),
-        checkbox('Workflow GitHub Actions', 'install, check, tests, build', a.ci, (v) => change(() => (a.ci = v)), { key: 'ci' }))),
+        checkbox('Fichiers Docker', 'Dockerfile + docker-compose pour héberger le site dans un conteneur', a.docker, (v) => change(() => (a.docker = v)), { key: 'docker' }),
+        checkbox('Contrôle automatique sur GitHub', 'Workflow GitHub Actions : installation, types, tests et build à chaque modification', a.ci, (v) => change(() => (a.ci = v)), { key: 'ci' }))),
   );
 }
 
@@ -850,9 +850,9 @@ function concordiaOptions(a, o, change, blocked) {
   // « initial » (base) est toujours chargée ; seules les variantes optionnelles se choisissent.
   const variants = o.css_variants.filter((v) => v !== 'initial');
   return h('div', { class: 'concordia-box' },
-    h('p', { class: 'hint' }, 'Reprend fidèlement les jetons, variantes et ', h('strong', {}, 'tous'), ' les composants du dépôt Concordia.'),
+    h('p', { class: 'hint' }, 'Un design en CSS pur (sans Tailwind) avec ', h('strong', {}, 'tous'), ' les composants (boutons, menus, formulaires, fenêtres, tableaux…). Vous pouvez en plus activer des jeux de couleurs :'),
     h('div', { class: 'options' },
-      variants.map((v) => checkbox(`Variante ${v}`, null, a.css_variants.length === 0 || a.css_variants.includes(v), (on) => change(() => {
+      variants.map((v) => checkbox(`Jeu de couleurs « ${v} »`, null, a.css_variants.length === 0 || a.css_variants.includes(v), (on) => change(() => {
         const cur = a.css_variants.length ? a.css_variants : [...variants];
         const next = toggleIn(cur, v, on);
         a.css_variants = next.length === variants.length ? [] : next.length ? next : ['initial'];
@@ -934,14 +934,14 @@ function frameworkOptions(G, o, change) {
       {},
       presetBar(G, o, change),
       h('fieldset', {}, h('legend', {}, 'Gestionnaire de paquets'), radioGroup('pm', a.package_manager, o.package_manager, (v) => change(() => (a.package_manager = v)), 'pm')),
-      h('fieldset', {}, h('legend', {}, 'Template'), radioGroup('template', a.template, o.template, (v) => change(() => (a.template = v), { rebuild: true }), 'tpl'),
-        h('p', { class: 'hint' }, a.template === 'alpharust' ? 'Template officiel « minimal » + layout, SEO, thème clair/sombre, collection blog typée, 404.' : 'Template officiel inchangé ; AlphaRust ajoute seulement la config qualité, la doc et le thème.')),
+      h('fieldset', {}, h('legend', {}, 'Point de départ'), radioGroup('template', a.template, o.template, (v) => change(() => (a.template = v), { rebuild: true }), 'tpl'),
+        h('p', { class: 'hint' }, a.template === 'alpharust' ? 'Le projet officiel Astro, complété par une structure de site prête à l’emploi : mise en page, référencement (SEO), thème clair/sombre, articles de blog et page 404. C’est le seul choix qui permet les options « Fonctionnalités du site » ci-dessous.' : 'Le modèle officiel Astro, inchangé ; AlphaRust ajoute seulement la configuration qualité, la documentation et le thème.')),
       h('fieldset', {}, h('legend', {}, 'TypeScript'), radioGroup('ts', a.typescript, o.typescript, (v) => change(() => (a.typescript = v)), 'ts'),
-        h('p', { class: 'hint' }, 'Preset officiel astro/tsconfigs/', h('code', {}, a.typescript), '.')),
+        h('p', { class: 'hint' }, 'Niveau de rigueur du contrôle des types : ', h('code', {}, a.typescript), ' (strict est un bon choix par défaut ; strictest est le plus exigeant).')),
       h(
         'fieldset',
         {},
-        h('legend', {}, 'Intégrations (astro add)'),
+        h('legend', {}, 'Extensions Astro (ajoutées avec « astro add »)'),
         h(
           'div',
           { class: 'options' },

@@ -278,10 +278,13 @@ fn missing_toolchain_fails_early_with_install_hints() {
     let _g = lock();
     let empty = tempfile::tempdir().unwrap();
     std::env::set_var("PATH", empty.path());
+    // PATH vide = outil absent, même si nvm/Laragon… en installent une version sur la machine
+    std::env::set_var("ALPHARUST_NO_TOOLCHAIN_SCAN", "1");
     let out = tempfile::tempdir().unwrap();
     let req = astro_request(out.path(), "nope", |_| {});
     let (result, events) = run(&req);
     let tools = scaffold::preflight(&req);
+    std::env::remove_var("ALPHARUST_NO_TOOLCHAIN_SCAN");
     set_path(None);
     let err = format!("{:#}", result.unwrap_err());
     assert!(

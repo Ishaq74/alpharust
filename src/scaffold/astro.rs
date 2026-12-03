@@ -9,6 +9,9 @@ use super::{DesignTarget, Internal, Phase, Request, Step};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
+/// Point d'entrée de la CLI d'Astro dans le projet généré (lancé directement avec `node` sous Windows).
+const ASTRO_BIN: &str = "./node_modules/astro/bin/astro.mjs";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PackageManager {
@@ -89,16 +92,29 @@ impl PackageManager {
         Cmd::owned(self.id(), args, Cwd::Parent)
     }
 
-    /// `<pm> astro add <integrations…> --yes`
+    /// `<pm> astro add <integrations…> --yes`.
+    ///
+    /// Sous Windows, `astro add` installe l'intégration (`pnpm add`, `npm install`), ce qui **réécrit
+    /// `node_modules/.bin/astro.cmd` pendant que ce même fichier .cmd s'exécute**. cmd.exe lit un .cmd au fil de l'eau :
+    /// à la fin il reprend à l'ancien décalage dans le nouveau fichier (« 'ode' n'est pas reconnu », code 1) alors que
+    /// l'intégration est bien ajoutée. On lance donc Astro avec `node` directement, sans passer par le shim.
     fn astro_add(self, integrations: &[String]) -> Cmd {
+        let tail = |args: &mut Vec<String>| {
+            args.push("add".into());
+            args.extend(integrations.iter().cloned());
+            args.push("--yes".into());
+        };
+        if cfg!(windows) {
+            let mut args: Vec<String> = vec![ASTRO_BIN.into()];
+            tail(&mut args);
+            return Cmd::owned("node", args, Cwd::Project);
+        }
         let mut args: Vec<String> = match self {
             PackageManager::Npm => vec!["exec".into(), "--".into(), "astro".into()],
             PackageManager::Pnpm | PackageManager::Yarn => vec!["astro".into()],
             PackageManager::Bun => vec!["x".into(), "astro".into()],
         };
-        args.push("add".into());
-        args.extend(integrations.iter().cloned());
-        args.push("--yes".into());
+        tail(&mut args);
         Cmd::owned(self.id(), args, Cwd::Project)
     }
 
@@ -1169,7 +1185,7 @@ mod tests {
         assert_eq!(cmd_of(&s, "install").display(), "pnpm install");
         assert_eq!(
             cmd_of(&s, "integrations").display(),
-            "pnpm astro add tailwind mdx --yes"
+            add_display("pnpm astro", "tailwind mdx")
         );
         assert_eq!(
             cmd_of(&s, "typecheck-deps").display(),
@@ -1184,7 +1200,7 @@ mod tests {
         let s = steps_for(&r);
         assert_eq!(
             cmd_of(&s, "integrations").display(),
-            "npm exec -- astro add react --yes"
+            add_display("npm exec -- astro", "react")
         );
         assert_eq!(
             cmd_of(&s, "typecheck-deps").display(),
@@ -1219,8 +1235,31 @@ mod tests {
         let s = steps_for(&r);
         assert_eq!(
             cmd_of(&s, "integrations").display(),
-            "npm exec -- astro add tailwind --yes"
+            add_display("npm exec -- astro", "tailwind")
         );
+    }
+
+    /// `astro add` : `<pm> astro add …` ; sous Windows, `node ./node_modules/astro/bin/astro.mjs add …` (voir `astro_add`).
+    fn add_display(unix: &str, integrations: &str) -> String {
+        if cfg!(windows) {
+            format!("node {ASTRO_BIN} add {integrations} --yes")
+        } else {
+            format!("{unix} add {integrations} --yes")
+        }
+    }
+
+    #[test]
+    fn astro_add_on_windows_bypasses_the_cmd_shim() {
+        let c = PackageManager::Pnpm.astro_add(&["mdx".to_string()]);
+        if cfg!(windows) {
+            assert_eq!(c.program, "node");
+            assert_eq!(c.args[0], "./node_modules/astro/bin/astro.mjs");
+        } else {
+            assert_eq!(c.program, "pnpm");
+        }
+        assert!(c
+            .args
+            .ends_with(&["add".into(), "mdx".into(), "--yes".into()]));
     }
 
     #[test]

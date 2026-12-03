@@ -17,6 +17,7 @@ pub mod rust;
 pub mod site;
 pub mod smtp;
 pub mod theme;
+pub mod toolchain;
 pub mod tools;
 pub mod wagtail;
 
@@ -847,6 +848,7 @@ mod tests {
             required: true,
             found: false,
             path: None,
+            via: None,
             version: None,
             min: Some("8.3.0".into()),
             ok: false,

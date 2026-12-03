@@ -429,6 +429,7 @@ fn doctor_reports_missing_tools_with_hints() {
     let empty = tempfile::tempdir().unwrap();
     let o = bin()
         .env("PATH", empty.path())
+        .env("ALPHARUST_NO_TOOLCHAIN_SCAN", "1")
         .args(["doctor", "--framework", "astro"])
         .output()
         .unwrap();

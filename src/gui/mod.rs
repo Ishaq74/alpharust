@@ -297,14 +297,14 @@ fn framework_schema() -> Value {
                 "package_manager": PackageManager::ALL.iter().map(|p| p.id()).collect::<Vec<_>>(),
                 "template": Template::ALL.iter().map(|t| json!({
                     "id": t.id(),
-                    "label": match t { Template::Alpharust => "AlphaRust (minimal + structure complète)", Template::Minimal => "Minimal (officiel)", Template::Basics => "Basics (officiel)", Template::Blog => "Blog (officiel)" },
+                    "label": match t { Template::Alpharust => "Site complet AlphaRust (pages, SEO, thème clair/sombre, blog)", Template::Minimal => "Projet vide (modèle officiel « minimal »)", Template::Basics => "Exemple officiel (« basics »)", Template::Blog => "Blog officiel (« blog »)" },
                 })).collect::<Vec<_>>(),
                 "typescript": TsLevel::ALL.iter().map(|t| t.id()).collect::<Vec<_>>(),
                 "integrations": astro::INTEGRATIONS.iter().map(|(n, d)| json!({"id": n, "description": d})).collect::<Vec<_>>(),
                 "ui": [
-                    {"id": "none", "label": "Aucun (CSS du template)"},
-                    {"id": "starwind", "label": "Tailwind + Starwind UI (outil officiel)"},
-                    {"id": "concordia", "label": "Concordia (CSS pur, tous les composants)"},
+                    {"id": "none", "label": "Aucun (le CSS du modèle choisi)"},
+                    {"id": "starwind", "label": "Tailwind + composants Starwind (boutons, menus, formulaires…)"},
+                    {"id": "concordia", "label": "CSS pur, sans Tailwind (même jeu de composants, variantes de couleurs)"},
                 ],
                 "database": [
                     {"id": "none", "label": "Aucune"},
@@ -350,10 +350,10 @@ fn framework_schema() -> Value {
                     Database::Sqlsrv => "SQL Server (sqlsrv)",
                 }})).collect::<Vec<_>>(),
                 "ui": [
-                    {"id": "off", "label": "Aucun (squelette seul)"},
-                    {"id": "none", "label": "Site sans kit (vous apportez vos styles)"},
-                    {"id": "css", "label": "CSS pur (design kit)"},
-                    {"id": "starwind", "label": "Tailwind + Starwind"},
+                    {"id": "off", "label": "Pas de site : projet vide (squelette officiel)"},
+                    {"id": "none", "label": "Site vitrine sans design (vous apportez vos styles)"},
+                    {"id": "css", "label": "Site vitrine + CSS pur (sans Tailwind)"},
+                    {"id": "starwind", "label": "Site vitrine + Tailwind et composants Starwind"},
                 ],
                 "site_langs": site_langs(),
             }
@@ -368,10 +368,10 @@ fn framework_schema() -> Value {
                     crate::scaffold::wagtail::WagtailDb::Mysql => "MySQL",
                 }})).collect::<Vec<_>>(),
                 "ui": [
-                    {"id": "off", "label": "Aucun (squelette seul)"},
-                    {"id": "none", "label": "Site sans kit (vous apportez vos styles)"},
-                    {"id": "css", "label": "CSS pur (design kit)"},
-                    {"id": "starwind", "label": "Tailwind + Starwind"},
+                    {"id": "off", "label": "Pas de site : projet vide (squelette officiel)"},
+                    {"id": "none", "label": "Site vitrine sans design (vous apportez vos styles)"},
+                    {"id": "css", "label": "Site vitrine + CSS pur (sans Tailwind)"},
+                    {"id": "starwind", "label": "Site vitrine + Tailwind et composants Starwind"},
                 ],
                 "site_langs": site_langs(),
             }

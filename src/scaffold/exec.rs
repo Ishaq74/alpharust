@@ -233,6 +233,10 @@ pub fn run(
     for (k, v) in child_env() {
         command.env(k, v);
     }
+    // version d'un outil trouvée hors PATH (nvm, Laragon…) : elle passe devant, pour npm, composer, pip…
+    if let Some(path) = super::toolchain::path_env() {
+        command.env("PATH", path);
+    }
     let mut child = command.spawn()?;
     let (tx, rx) = mpsc::channel::<String>();
     let mut handles = Vec::new();

@@ -269,10 +269,16 @@ pub fn ask_with(
                     p,
                     "Site vitrine",
                     &[
-                        (0u8, "Aucun (squelette Laravel seul)".into()),
-                        (1, "Site sans kit (vous apportez vos styles)".into()),
-                        (2, "CSS pur (design kit, page /components)".into()),
-                        (3, "Tailwind + Starwind".into()),
+                        (0u8, "Pas de site : projet Laravel vide".into()),
+                        (
+                            1,
+                            "Site vitrine sans design (vous apportez vos styles)".into(),
+                        ),
+                        (
+                            2,
+                            "Site vitrine + CSS pur, sans Tailwind (page /components)".into(),
+                        ),
+                        (3, "Site vitrine + Tailwind et composants Starwind".into()),
                     ],
                     0,
                 )?
@@ -341,10 +347,16 @@ pub fn ask_with(
                 p,
                 "Site vitrine",
                 &[
-                    (0u8, "Aucun (squelette Wagtail seul)".into()),
-                    (1, "Site sans kit (vous apportez vos styles)".into()),
-                    (2, "CSS pur (design kit, page /components/)".into()),
-                    (3, "Tailwind + Starwind".into()),
+                    (0u8, "Pas de site : projet Wagtail vide".into()),
+                    (
+                        1,
+                        "Site vitrine sans design (vous apportez vos styles)".into(),
+                    ),
+                    (
+                        2,
+                        "Site vitrine + CSS pur, sans Tailwind (page /components/)".into(),
+                    ),
+                    (3, "Site vitrine + Tailwind et composants Starwind".into()),
                 ],
                 0,
             )?;
@@ -403,23 +415,23 @@ pub fn confirm_plan(req: &Request) -> Result<bool> {
     Terminal::default().confirm("Lancer la génération ?", true)
 }
 
-/// Questions « plateforme » : interface, base de données, authentification, langues.
+/// Questions sur les fonctionnalités du site : design, base de données, comptes, langues.
 fn platform_prompts(p: &mut dyn Prompter, o: &mut AstroOptions) -> Result<()> {
     let kits = vec![
         (
             UiKit::None,
-            "Thème AlphaRust par défaut (CSS simple)".to_string(),
+            "Design simple par défaut (CSS du modèle)".to_string(),
         ),
         (
             UiKit::Starwind,
-            "Tailwind 4 + Starwind UI (outil officiel `starwind`)".to_string(),
+            "Tailwind + composants Starwind (boutons, menus, formulaires…)".to_string(),
         ),
         (
             UiKit::Concordia,
-            "CSS pur Concordia : jetons, 4 variantes, ~90 composants + thème WCAG".to_string(),
+            "CSS pur, sans Tailwind : tous les composants + jeux de couleurs".to_string(),
         ),
     ];
-    o.ui = select(p, "Interface", &kits, 0)?;
+    o.ui = select(p, "Design de l'interface", &kits, 0)?;
     if o.ui == UiKit::Concordia {
         let custom = confirm(
             p,

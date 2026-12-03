@@ -1,5 +1,6 @@
 //! Détection des outils externes (preflight) : présence, version minimale, indice d'installation.
 
+use super::toolchain;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,6 +15,9 @@ pub struct ToolStatus {
     pub found: bool,
     pub path: Option<String>,
     pub version: Option<String>,
+    /// Origine quand la version n'est pas celle du PATH (« nvm », « Laragon »…).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
     pub min: Option<String>,
     /// Présent et assez récent.
     pub ok: bool,
@@ -74,7 +78,8 @@ pub const NODE: ToolSpec = ToolSpec {
     // create-astro 5.3.1+ et Astro 7 exigent Node ≥ 22.23.4 (champ `engines` de leur package.json)
     min: Some("22.23.4"),
     // alpharust-ignore: no-hardcoded-urls
-    hint: "Installer Node.js ≥ 22 : https://nodejs.org (ou `nvm install 22`)",
+    hint:
+        "Installer Node.js ≥ 22.23.4 : `nvm install 22.23.4` (ou fnm, Volta) ou https://nodejs.org",
 };
 pub const NPM: ToolSpec = ToolSpec {
     id: "npm",
@@ -158,13 +163,26 @@ pub const CARGO: ToolSpec = ToolSpec {
     hint: "Installer Rust ≥ 1.85 : https://rustup.rs",
 };
 
-/// Cherche `program` dans le PATH (et renvoie son chemin complet).
+/// Cherche `program` dans les dossiers activés par [`toolchain`] puis dans le PATH (et renvoie son chemin complet).
 pub fn which(program: &str) -> Option<PathBuf> {
     let p = Path::new(program);
     if p.components().count() > 1 {
         return p.is_file().then(|| p.to_path_buf());
     }
-    let path = std::env::var_os("PATH")?;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = toolchain::extra_dirs()
+        .into_iter()
+        .chain(std::env::split_paths(&path));
+    for dir in dirs {
+        if let Some(found) = find_in_dir(&dir, program) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// `program` (avec les extensions `PATHEXT` sous Windows) dans `dir`.
+pub fn find_in_dir(dir: &Path, program: &str) -> Option<PathBuf> {
     let exts: Vec<String> = if cfg!(windows) {
         std::env::var("PATHEXT")
             .unwrap_or(".EXE;.CMD;.BAT".into())
@@ -174,15 +192,9 @@ pub fn which(program: &str) -> Option<PathBuf> {
     } else {
         vec![String::new()]
     };
-    for dir in std::env::split_paths(&path) {
-        for ext in &exts {
-            let cand = dir.join(format!("{program}{ext}"));
-            if cand.is_file() && is_executable(&cand) {
-                return Some(cand);
-            }
-        }
-    }
-    None
+    exts.iter()
+        .map(|ext| dir.join(format!("{program}{ext}")))
+        .find(|cand| cand.is_file() && is_executable(cand))
 }
 
 #[cfg(unix)]
@@ -199,18 +211,21 @@ fn is_executable(_: &Path) -> bool {
 
 /// Exécute `program args…` et renvoie la sortie combinée (stdout puis stderr).
 pub fn capture(program: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .env("NO_COLOR", "1")
-        .output()
-        .ok()?;
+    let mut cmd = Command::new(program);
+    cmd.args(args).stdin(Stdio::null()).env("NO_COLOR", "1");
+    if let Some(path) = toolchain::path_env() {
+        cmd.env("PATH", path);
+    }
+    let out = cmd.output().ok()?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     out.status.success().then_some(text)
 }
 
 /// Détecte un outil. `required` indique s'il est nécessaire à la configuration choisie.
+///
+/// Si la version du PATH est absente ou trop ancienne, une version suffisante déjà installée par un gestionnaire de
+/// versions (nvm, fnm, Volta, Laragon, pyenv…) est utilisée à la place (voir [`toolchain`]).
 pub fn detect(spec: &ToolSpec, required: bool) -> ToolStatus {
     let mut status = ToolStatus {
         id: spec.id.into(),
@@ -219,24 +234,34 @@ pub fn detect(spec: &ToolSpec, required: bool) -> ToolStatus {
         found: false,
         path: None,
         version: None,
+        via: None,
         min: spec.min.map(String::from),
         ok: false,
         hint: spec.hint.into(),
     };
-    for prog in spec.programs {
-        if let Some(path) = which(prog) {
-            status.found = true;
-            status.path = Some(path.display().to_string());
-            if let Some(out) = capture(&path, spec.version_args) {
-                status.version = Version::parse(&out).map(|v| v.to_string());
+    let min = spec.min.and_then(Version::parse);
+    let fill = |status: &mut ToolStatus, path: &Path| {
+        status.found = true;
+        status.path = Some(path.display().to_string());
+        status.via = toolchain::source_of(path);
+        if let Some(out) = capture(path, spec.version_args) {
+            status.version = Version::parse(&out).map(|v| v.to_string());
+        }
+        status.ok = match (min, status.version.as_deref().and_then(Version::parse)) {
+            (None, _) => true,
+            (Some(_), None) => true, // version illisible : on ne bloque pas
+            (Some(m), Some(v)) => v >= m,
+        };
+    };
+    if let Some(path) = spec.programs.iter().find_map(|p| which(p)) {
+        fill(&mut status, &path);
+    }
+    if !status.ok {
+        if let Some(c) = toolchain::resolve(spec) {
+            if let Some(dir) = c.exe.parent() {
+                toolchain::activate(dir, c.source);
             }
-            let min = spec.min.and_then(Version::parse);
-            status.ok = match (min, status.version.as_deref().and_then(Version::parse)) {
-                (None, _) => true,
-                (Some(_), None) => true, // version illisible : on ne bloque pas
-                (Some(m), Some(v)) => v >= m,
-            };
-            break;
+            fill(&mut status, &c.exe);
         }
     }
     status

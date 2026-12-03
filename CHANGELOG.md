@@ -72,6 +72,13 @@ encore 0.3.0, et `tests/release.rs` vérifie désormais que Cargo.toml, ce journ
 - Astro : `create-astro` ne fait plus l'installation lui-même (son `install` interne avale les erreurs de délai ou de réseau
   et sort en code 0, la génération continuait sans `node_modules`) ; une étape `install` explicite, fatale, la remplace.
 - `doctor` exige Node ≥ 22.23.4 (minimum de `create-astro` 5.3.1+ et d'Astro 7) au lieu de 22.12.
+- **Versions d'outils trouvées automatiquement** : si le `node`, le `php` ou le `python` du PATH est trop ancien, AlphaRust
+  cherche une version suffisante déjà installée par nvm / nvm-windows / Herd / fnm / Volta / asdf (Node), Laragon / XAMPP /
+  Herd / Scoop / Homebrew (PHP), pyenv / uv / Homebrew (Python) et la place devant le PATH **des seules commandes de la
+  génération** (le PATH du terminal n'est pas modifié). `doctor` l'indique : `Node.js 22.23.4 (via nvm)`.
+  `ALPHARUST_NO_TOOLCHAIN_SCAN=1` coupe cette recherche.
+- Formulaire de génération (GUI) et assistant : libellés en français courant (« CSS pur, sans Tailwind » au lieu de
+  « Concordia », « Fonctionnalités du site », « Comptes utilisateurs »…).
 
 **Documentation** : `SECURITY.md`, `CONTRIBUTING.md`, ADR 0020, README (Rust ≥ 1.89), docs à jour.
 

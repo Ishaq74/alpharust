@@ -239,6 +239,7 @@ pub fn tools(_req: &Request, o: &LaravelOptions) -> Vec<ToolStatus> {
             required: true,
             found: true,
             path: None,
+            via: None,
             version: Some(if missing.is_empty() {
                 "mbstring, openssl, tokenizer, ctype, xml, curl, pdo".into()
             } else {

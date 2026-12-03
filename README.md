@@ -467,6 +467,7 @@ sont **signalés** (jamais ignorés en silence) ; l'UTF-16 et le Latin-1 sont lu
 | `ALPHARUST_HOME` | racine contenant `rules/`, `profiles/`, `sites/` |
 | `ALPHARUST_GUI_TOKEN` | jeton d'accès de la GUI imposé (16 caractères minimum) au lieu d'un jeton aléatoire |
 | `ALPHARUST_CACHE_DIR` / `ALPHARUST_NO_CACHE` | dossier du cache / désactivation |
+| `ALPHARUST_NO_TOOLCHAIN_SCAN` | `1` : ne pas chercher d'autres versions d'un outil (nvm, fnm, Volta, Laragon, pyenv…) quand celle du PATH est trop ancienne |
 | `ALPHARUST_STEP_TIMEOUT` | délai maximal d'une étape de génération (secondes ; 20 min par défaut) |
 | `ALPHARUST_E2E` / `ALPHARUST_E2E_PG_URL` | tests de génération réels / base PostgreSQL de test |
 

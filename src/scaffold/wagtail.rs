@@ -164,6 +164,7 @@ pub fn tools(_req: &Request, _o: &WagtailOptions) -> Vec<ToolStatus> {
             required: true,
             found: true,
             path: None,
+            via: None,
             version: Some(if ok {
                 "disponible".into()
             } else {
