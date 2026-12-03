@@ -69,6 +69,9 @@ encore 0.3.0, et `tests/release.rs` vérifie désormais que Cargo.toml, ce journ
   Dependabot, attestations de provenance des releases (cargo-dist).
 - Dépendances npm de la plateforme Astro, squelette Laravel et pilotes pip bornés à une série majeure (`pins.rs`).
 - Le dépôt s'analyse lui-même en entier (`templates/` et `tests/` compris).
+- Astro : `create-astro` ne fait plus l'installation lui-même (son `install` interne avale les erreurs de délai ou de réseau
+  et sort en code 0, la génération continuait sans `node_modules`) ; une étape `install` explicite, fatale, la remplace.
+- `doctor` exige Node ≥ 22.23.4 (minimum de `create-astro` 5.3.1+ et d'Astro 7) au lieu de 22.12.
 
 **Documentation** : `SECURITY.md`, `CONTRIBUTING.md`, ADR 0020, README (Rust ≥ 1.89), docs à jour.
 

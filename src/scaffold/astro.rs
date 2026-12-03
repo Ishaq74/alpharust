@@ -693,15 +693,12 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
         Internal::Prepare,
     )];
 
+    // create-astro n'installe pas lui-même : son `install` interne avale ses erreurs (délai dépassé, réseau) et sort en
+    // code 0, la génération continuerait sans `node_modules`. L'installation est une étape à part, fatale, avec notre délai.
     let mut flags = vec![
         "--template".to_string(),
         o.template.official().to_string(),
-        if req.install {
-            "--install"
-        } else {
-            "--no-install"
-        }
-        .to_string(),
+        "--no-install".to_string(),
         "--no-git".to_string(),
         "--no-ai".to_string(),
         "--yes".to_string(),
@@ -738,6 +735,15 @@ pub fn steps(req: &Request, o: &AstroOptions) -> Vec<Step> {
                 pkgs.join(", ")
             ),
             Internal::NpmAllowScripts(pkgs),
+        ));
+    }
+
+    if req.install {
+        steps.push(Step::run(
+            "install",
+            Phase::Install,
+            &format!("Installer les dépendances ({})", pm.install_cmd()),
+            Cmd::new(pm.id(), &["install"], Cwd::Project),
         ));
     }
 
@@ -1125,6 +1131,7 @@ mod tests {
                 "create",
                 "tsconfig",
                 "allow-scripts",
+                "install",
                 "typecheck-deps",
                 "scripts",
                 "layer",
@@ -1141,8 +1148,9 @@ mod tests {
         assert_eq!(c.program, "npm");
         assert_eq!(
             c.args.join(" "),
-            "create astro@5.3.2 demo -- --template minimal --install --no-git --no-ai --yes --skip-houston"
+            "create astro@5.3.2 demo -- --template minimal --no-install --no-git --no-ai --yes --skip-houston"
         );
+        assert_eq!(cmd_of(&s, "install").display(), "npm install");
         assert_eq!(c.cwd, Cwd::Parent);
         assert_eq!(cmd_of(&s, "build").display(), "npm run build");
     }
@@ -1156,8 +1164,9 @@ mod tests {
         let s = steps_for(&r);
         assert_eq!(
             cmd_of(&s, "create").display(),
-            "pnpm create astro@5.3.2 demo --template minimal --install --no-git --no-ai --yes --skip-houston"
+            "pnpm create astro@5.3.2 demo --template minimal --no-install --no-git --no-ai --yes --skip-houston"
         );
+        assert_eq!(cmd_of(&s, "install").display(), "pnpm install");
         assert_eq!(
             cmd_of(&s, "integrations").display(),
             "pnpm astro add tailwind mdx --yes"
@@ -1188,7 +1197,10 @@ mod tests {
         let s = steps_for(&req(|_, r| r.install = false));
         let ids: Vec<&str> = s.iter().map(|s| s.id).collect();
         assert!(
-            !ids.contains(&"build") && !ids.contains(&"check") && !ids.contains(&"typecheck-deps")
+            !ids.contains(&"build")
+                && !ids.contains(&"check")
+                && !ids.contains(&"typecheck-deps")
+                && !ids.contains(&"install")
         );
         assert!(cmd_of(&s, "create")
             .args

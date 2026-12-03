@@ -76,7 +76,7 @@ Wagtail : `--package` (paquets pip en plus), `--no-migrate`, `--db sqlite|postgr
 
 ## Contrôles et garde-fous
 
-* **Pré-vérification** : chaque outil requis est détecté avec sa version minimale (Node ≥ 22.12, PHP ≥ 8.3 + extensions,
+* **Pré-vérification** : chaque outil requis est détecté avec sa version minimale (Node ≥ 22.23.4, PHP ≥ 8.3 + extensions,
   Composer, Python ≥ 3.10 avec `venv`, Cargo ≥ 1.85…). S'il manque quelque chose, rien n'est créé et l'erreur indique
   comment l'installer.
 * **Compatibilités validées** avant tout travail : un seul framework d'îlots (react/vue/svelte), `sitemap` exige `--site`,

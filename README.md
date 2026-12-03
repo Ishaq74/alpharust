@@ -61,7 +61,7 @@ AlphaRust lui-même n'a besoin que de **Rust ≥ 1.89** (`rust-version` du `Carg
 |-------|------------------------------------------|--------|
 | Rust / Cargo | 1.89 pour compiler AlphaRust ; 1.85 pour générer des projets Rust (clippy recommandé) | compiler AlphaRust, générer des projets Rust |
 | Git | — | dépôt Git des projets générés (sauf `--no-git`) |
-| Node.js + npm (ou pnpm, yarn, bun) | Node 22.12, npm 9.6.5 | Astro ; front Laravel (Vite) |
+| Node.js + npm (ou pnpm, yarn, bun) | Node 22.23.4, npm 9.6.5 | Astro ; front Laravel (Vite) |
 | PHP + Composer | PHP 8.3 (+ mbstring, openssl, tokenizer, ctype, xml, curl, pdo_sqlite/mysql/pgsql), Composer 2 | Laravel |
 | Python (+ `venv`, `ensurepip`) | 3.10 | Wagtail |
 | curl | — | Wagtail + Starwind (CLI autonome Tailwind), `--icons` vers un jeu non embarqué |

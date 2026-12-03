@@ -147,6 +147,7 @@ fn astro_pipeline_runs_official_tool_then_layers_templates_then_verifies() {
             "create",
             "tsconfig",
             "allow-scripts",
+            "install",
             "integrations",
             "typecheck-deps",
             "scripts",
@@ -170,20 +171,21 @@ fn astro_pipeline_runs_official_tool_then_layers_templates_then_verifies() {
     let lines: Vec<&str> = npm.lines().collect();
     assert!(
         lines[0].starts_with(
-            "npm create astro@5.3.2 vitrine -- --template minimal --install --no-git --no-ai --yes"
+            "npm create astro@5.3.2 vitrine -- --template minimal --no-install --no-git --no-ai --yes"
         ),
         "{lines:?}"
     );
+    assert_eq!(lines[1], "npm install", "{lines:?}");
     assert!(
-        lines[1].contains("exec -- astro add tailwind mdx sitemap --yes"),
+        lines[2].contains("exec -- astro add tailwind mdx sitemap --yes"),
         "{lines:?}"
     );
     assert!(
-        lines[2].contains("install -D @astrojs/check typescript@^6"),
+        lines[3].contains("install -D @astrojs/check typescript@^6"),
         "{lines:?}"
     );
-    assert_eq!(lines[3], "npm run check");
-    assert_eq!(lines[4], "npm run build");
+    assert_eq!(lines[4], "npm run check");
+    assert_eq!(lines[5], "npm run build");
 
     // 3. correctifs appliqués sur les fichiers officiels (pas de réécriture à la main)
     assert_eq!(

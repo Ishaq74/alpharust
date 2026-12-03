@@ -71,7 +71,8 @@ pub const NODE: ToolSpec = ToolSpec {
     label: "Node.js",
     programs: &["node"],
     version_args: &["--version"],
-    min: Some("22.12.0"),
+    // create-astro 5.3.1+ et Astro 7 exigent Node ≥ 22.23.4 (champ `engines` de leur package.json)
+    min: Some("22.23.4"),
     // alpharust-ignore: no-hardcoded-urls
     hint: "Installer Node.js ≥ 22 : https://nodejs.org (ou `nvm install 22`)",
 };
