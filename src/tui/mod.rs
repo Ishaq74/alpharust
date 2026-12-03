@@ -379,6 +379,10 @@ impl App {
                         mark,
                         t.label,
                         t.version.clone().unwrap_or_else(|| "—".into())
+                            + &t.via
+                                .as_ref()
+                                .map(|v| format!(" (via {v})"))
+                                .unwrap_or_default()
                     ),
                     if t.ok { Level::Normal } else { Level::Error },
                 ));
@@ -455,6 +459,9 @@ impl App {
                         if t.ok { Level::Normal } else { Level::Error },
                     ));
                 }
+            }
+            ScEvent::Note { message } => {
+                self.output.push(line(message, Level::Info));
             }
             ScEvent::Plan { target, steps } => {
                 self.output.push(line(

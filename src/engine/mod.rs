@@ -2,9 +2,11 @@
 //!
 //! [`lint`] est le point d'entrée partagé par la CLI, la TUI et la GUI.
 
+pub mod code_view;
 pub mod composer;
 pub mod reporter;
 pub mod runner;
+pub mod text;
 pub mod validate;
 
 use crate::config::Config;
@@ -19,8 +21,12 @@ pub use runner::Violation;
 #[derive(Debug, Default)]
 pub struct LintReport {
     pub violations: Vec<Violation>,
+    /// Violations masquées par `alpharust-ignore` (voir `lint --report-ignores`).
+    pub suppressed: Vec<Violation>,
     pub rules_used: usize,
     pub files_scanned: usize,
+    /// Fichiers jamais analysés (trop gros, illisibles).
+    pub skipped: Vec<runner::SkippedFile>,
     pub profile: Option<String>,
     pub config: Config,
 }
@@ -54,6 +60,11 @@ impl LintReport {
 /// Lint `path` : config (`.alpharust.toml` du dossier analysé, sinon du dossier courant),
 /// profil (argument > config), règles composées, exécution.
 pub fn lint(path: &Path, profile: Option<&str>) -> Result<LintReport> {
+    lint_with(path, profile, false)
+}
+
+/// Comme [`lint`] ; `no_gitignore` analyse aussi les fichiers écartés par les `.gitignore`.
+pub fn lint_with(path: &Path, profile: Option<&str>, no_gitignore: bool) -> Result<LintReport> {
     let config = if path.is_dir() && path.join(crate::config::CONFIG_FILE).exists() {
         Config::load_from(path)?
     } else {
@@ -72,12 +83,15 @@ pub fn lint(path: &Path, profile: Option<&str>) -> Result<LintReport> {
         path,
         &runner::Options {
             exclude: config.exclude.clone(),
+            respect_gitignore: !no_gitignore && config.respect_gitignore.unwrap_or(true),
         },
     )?;
     Ok(LintReport {
         violations: report.violations,
+        suppressed: report.suppressed,
         rules_used: rules.len(),
         files_scanned: report.files_scanned,
+        skipped: report.skipped,
         profile: profile_name,
         config,
     })

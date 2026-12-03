@@ -81,7 +81,7 @@ mod tests {
 
     fn render(req: &Request) -> tempfile::TempDir {
         let p = plan(req).expect("plan valide");
-        let ctx = build_ctx(req, &p);
+        let ctx = build_ctx(req, &p).expect("contexte de templates");
         let dir = tempfile::tempdir().unwrap();
         for s in &p.steps {
             match &s.action {

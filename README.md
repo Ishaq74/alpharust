@@ -54,14 +54,14 @@ sur le même moteur :
 
 ## Prérequis par système
 
-AlphaRust lui-même n'a besoin que de **Rust ≥ 1.85** (`rust-version` du `Cargo.toml`). Les autres outils ne servent qu'à
+AlphaRust lui-même n'a besoin que de **Rust ≥ 1.89** (`rust-version` du `Cargo.toml`). Les autres outils ne servent qu'à
 **générer** le framework correspondant ; `alpharust doctor` indique ce qui manque et comment l'installer.
 
 | Outil | Version minimale (vérifiée par `doctor`) | Sert à |
 |-------|------------------------------------------|--------|
-| Rust / Cargo | 1.85 (clippy recommandé) | compiler AlphaRust, générer des projets Rust |
+| Rust / Cargo | 1.89 pour compiler AlphaRust ; 1.85 pour générer des projets Rust (clippy recommandé) | compiler AlphaRust, générer des projets Rust |
 | Git | — | dépôt Git des projets générés (sauf `--no-git`) |
-| Node.js + npm (ou pnpm, yarn, bun) | Node 22.12, npm 9.6.5 | Astro ; front Laravel (Vite) |
+| Node.js + npm (ou pnpm, yarn, bun) | Node 22.23.4, npm 9.6.5 | Astro ; front Laravel (Vite) |
 | PHP + Composer | PHP 8.3 (+ mbstring, openssl, tokenizer, ctype, xml, curl, pdo_sqlite/mysql/pgsql), Composer 2 | Laravel |
 | Python (+ `venv`, `ensurepip`) | 3.10 | Wagtail |
 | curl | — | Wagtail + Starwind (CLI autonome Tailwind), `--icons` vers un jeu non embarqué |
@@ -94,7 +94,7 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Ishaq74/alpharust/relea
 # Windows (PowerShell)
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/Ishaq74/alpharust/releases/latest/download/alpharust-installer.ps1 | iex"
 # ou, avec Rust 1.89+ :
-cargo install --locked --git https://github.com/Ishaq74/alpharust --tag v0.3.0
+cargo install --locked --git https://github.com/Ishaq74/alpharust --tag v0.4.0
 ```
 
 Les archives de chaque version (Linux x86_64/arm64, macOS Intel/Apple Silicon, Windows x86_64, avec leurs sommes
@@ -113,7 +113,8 @@ cargo build --release
 
 Ajoutez `target/release` à votre `PATH` (ou copiez le binaire) pour taper simplement `alpharust`.
 Le binaire retrouve `rules/`, `profiles/` et `sites/` depuis n'importe quel dossier : `ALPHARUST_HOME`, puis le dossier
-courant et ses parents, puis les parents de l'exécutable ([`docs/cli.md`](docs/cli.md)).
+courant et ses parents (un dossier n'est la racine que s'il contient `rules/` **et** `profiles/`), puis les parents de
+l'exécutable ([`docs/cli.md`](docs/cli.md)).
 
 ## Démarrage rapide (5 minutes)
 
@@ -151,9 +152,11 @@ alpharust [--no-cache] <commande> [options]
 | `generate <astro\|laravel\|wagtail\|rust> <nom>` | Génération (options ci-dessous) | `alpharust generate rust outil --dep clap,anyhow` |
 | `init <nom>` | Alias de `generate rust` | `alpharust init outil` |
 | `presets [--json]` | Préréglages Astro | `alpharust presets` |
+| `starters [--json]` | Starters : fournis, du dépôt (`starters/*.json`) et personnels | `alpharust starters` |
+| `create <starter> <nom>` | Crée un projet depuis un starter (`--force`, `--install-tools`, `--dry-run`, `--json`, `-v`) | `alpharust create laravel-vitrine mon-site` |
 | `projects [--dir d] [--json]` | Projets générés : briques, dépendances, git, tâches | `alpharust projects --json` |
 | `run <projet> <tâche>` | `install`, `dev`, `build`, `check`, `test`, `lint`, `update` (`--dir`, `--json`, `-v`) | `alpharust run mon-site test` |
-| `doctor [-f framework]` | Outils et versions minimales | `alpharust doctor -f laravel` |
+| `doctor [-f framework] [--install]` | Outils et versions minimales (versions nvm/fnm/Volta/Laragon/pyenv trouvées) ; `--install` installe Node.js | `alpharust doctor -f astro --install` |
 | `readme <nom>` / `docs <nom>` | Affiche un README / une doc de départ | `alpharust readme mon-outil` |
 | `checks [-p profil]` | Checklist Markdown des règles actives | `alpharust checks -p web > CHECKS.md` |
 | `cache status\|clear` | Cache des règles (`.alpharust-cache/`) | `alpharust cache clear` |
@@ -171,7 +174,7 @@ dossier étranger), `--no-install`, `--no-verify`, `--no-git`, `--dry-run` (plan
 
 | Option | Astro | Laravel | Wagtail | Rust |
 |--------|:-----:|:-------:|:-------:|:----:|
-| `--preset <id>` (`vitrine`, `blog-i18n`, `app-auth`, `saas-pg`, `concordia`) | ✔ | | | |
+| `--preset <id>` (`vitrine`, `blog-i18n`, `app-auth`, `saas-pg`, `css-pur`) | ✔ | | | |
 | `--pm npm\|pnpm\|yarn\|bun`, `--template alpharust\|minimal\|basics\|blog`, `--ts base\|strict\|strictest` | ✔ | | | |
 | `-i/--integration tailwind,mdx,sitemap,react,vue,svelte`, `--site <url>`, `--no-typecheck` | ✔ | | | |
 | `--ui` | `none`, `starwind`, `concordia` | `none`, `css`, `starwind` | `none`, `css`, `starwind` | |
@@ -443,14 +446,18 @@ profile  = "strict"
 exclude  = ["vendor/**", "dist/**"]
 disable  = ["core/no-hardcoded-urls"]
 fail_on  = "error"            # error | warning | info
+respect_gitignore = true      # défaut : les fichiers écartés par .gitignore ne sont pas analysés
 
 [severity]
 "core/no-todo-in-prod" = "warning"
 ```
 
-Suppression ponctuelle : `// alpharust-ignore` sur la ligne ou la ligne précédente, ou
-`// alpharust-ignore: no-eval, no-hardcoded-urls`. Jamais analysés : `target`, `.git`, `node_modules`, `.venv`,
-`__pycache__`, `.alpharust-cache`, fichiers > 2 Mo ou non UTF-8.
+Suppression ponctuelle : `// alpharust-ignore: no-eval, no-hardcoded-urls` sur la ligne ou la ligne précédente.
+Sans liste, `// alpharust-ignore` ne masque que les règles qui ne sont pas des `error` : une règle `error`
+(secrets, injections…) doit être nommée. `lint --report-ignores` liste les violations masquées.
+Jamais analysés : `target`, `.git`, `node_modules`, `.venv`, `__pycache__`, `.alpharust-cache`, `.astro`, `.next`,
+et à la racine seulement `vendor`, `dist`, `storage`, `staticfiles`, `.cache`. Les fichiers de plus de 2 Mo ou illisibles
+sont **signalés** (jamais ignorés en silence) ; l'UTF-16 et le Latin-1 sont lus, seuls les binaires sont écartés.
 
 **Cache** : règles analysées une fois dans `.alpharust-cache/rules.json`, invalidé dès qu'une règle change ;
 `--no-cache`, `ALPHARUST_NO_CACHE=1`, `alpharust cache status|clear`.
@@ -460,7 +467,9 @@ Suppression ponctuelle : `// alpharust-ignore` sur la ligne ou la ligne précéd
 | Variable | Effet |
 |----------|-------|
 | `ALPHARUST_HOME` | racine contenant `rules/`, `profiles/`, `sites/` |
+| `ALPHARUST_GUI_TOKEN` | jeton d'accès de la GUI imposé (16 caractères minimum) au lieu d'un jeton aléatoire |
 | `ALPHARUST_CACHE_DIR` / `ALPHARUST_NO_CACHE` | dossier du cache / désactivation |
+| `ALPHARUST_NO_TOOLCHAIN_SCAN` | `1` : ne pas chercher d'autres versions d'un outil (nvm, fnm, Volta, Laragon, pyenv…) quand celle du PATH est trop ancienne |
 | `ALPHARUST_STEP_TIMEOUT` | délai maximal d'une étape de génération (secondes ; 20 min par défaut) |
 | `ALPHARUST_E2E` / `ALPHARUST_E2E_PG_URL` | tests de génération réels / base PostgreSQL de test |
 
@@ -478,7 +487,9 @@ règles/profils/checkers) ; `↑↓`/`jk` naviguer, `Entrée` lancer, `p` profil
 génération (bases, design, SMTP, langues), téléchargement ZIP du projet (sans `node_modules`, `vendor`, `.venv`, bases ni secrets `.env`),
 **assistant de génération** (toutes les options, préréglages, thème WCAG en direct, aperçu des commandes exactes),
 progression **en direct** (SSE), projets et tâches, historique, lint filtrable (export JSON/SARIF), recherche de règles.
-Écoute uniquement sur `127.0.0.1` ; `POST` refusés si `Origin`/`Host` ne sont pas locaux ; CSP stricte, aucun `innerHTML`.
+Écoute uniquement sur `127.0.0.1` ; un **jeton d'accès** aléatoire est affiché au démarrage dans l'adresse à ouvrir
+(`http://127.0.0.1:3000/?token=…` → cookie `HttpOnly; SameSite=Strict`, ou en-tête `X-AlphaRust-Token` pour un script ;
+`ALPHARUST_GUI_TOKEN` pour l'imposer) ; `POST` refusés si `Origin`/`Host` ne sont pas locaux ; CSP stricte, aucun `innerHTML`.
 API et sécurité : [`docs/interfaces.md`](docs/interfaces.md).
 
 ![Générer un projet dans la GUI](docs/screenshots/gui-generate.png)
@@ -615,7 +626,7 @@ un tag `v*` publie les binaires et installateurs. Détails : [`docs/tests.md`](d
 | une étape semble bloquée | `-v` pour le journal complet ; `ALPHARUST_STEP_TIMEOUT` pour ajuster le délai |
 | la CI échoue sur « couches à jour » | lancez `python3 tools/dsgen/gen_ds.py` et commitez `templates/layers` |
 | « `--i18n` est déprécié » | remplacez par `--langs` (même valeur) |
-| `alpharust lint` : « 0 règle » avec un binaire copié à la main | `ALPHARUST_HOME` vers un dossier contenant `rules/`, ou laissez la copie embarquée s'extraire (dossier temporaire inscriptible) |
+| `alpharust lint` : « 0 règle » avec un binaire copié à la main | `ALPHARUST_HOME` vers un dossier contenant `rules/` et `profiles/`, ou laissez la copie embarquée s'extraire (dans le cache de l'utilisateur : `%LOCALAPPDATA%\alpharust`, `~/.cache/alpharust`) |
 | `alpharust new` / `tui` refusent de démarrer | un terminal interactif (TTY) est requis ; utilisez `generate` ou `gui` |
 
 ## Documentation et décisions (ADR)
@@ -629,7 +640,7 @@ un tag `v*` publie les binaires et installateurs. Détails : [`docs/tests.md`](d
 | [`docs/configuration.md`](docs/configuration.md), [`docs/profiles.md`](docs/profiles.md), [`docs/checks.md`](docs/checks.md) | lint |
 | [`docs/rule-format.md`](docs/rule-format.md), [`docs/writing-rules.md`](docs/writing-rules.md), [`docs/composition.md`](docs/composition.md) | écrire des règles |
 | [`docs/tests.md`](docs/tests.md), [`docs/arborescence.md`](docs/arborescence.md) | tests, arborescence |
-| [`adr/`](adr/README.md) | décisions 0001 → 0019 (dernière : [0019](adr/0019-universal-smtp-db-design-export.md) v0.4.0 : SMTP universel, bases, design sans blocage, export ZIP, CI) |
+| [`adr/`](adr/README.md) | décisions 0001 → 0020 (dernière : [0020](adr/0020-audit-2026-12-hardening.md) audit de décembre 2026 : durcissement, angles morts du lint, supply chain) |
 | [`CHANGELOG.md`](CHANGELOG.md) | journal des versions (notes des releases GitHub) |
 
 ## Licence

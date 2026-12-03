@@ -34,6 +34,71 @@ Courrier, bases, design et export : on peut tout choisir sans être bloqué (les
 - Job **Mailpit e2e** : inscription → e-mail de vérification → le lien ouvre le compte, sur Astro, Laravel et Wagtail.
 - La parité nocturne démarre Mailpit et suit le même parcours de compte.
 
+### Atelier : starters, règles et profils personnels (ADR 0022)
+
+- **Starters** : un projet type complet (framework + toutes les options). Trois couches, la dernière l'emporte : *fournis*
+  (préréglages Astro + projets vides et vitrines Laravel / Wagtail / Rust), *dépôt* (`starters/*.json`), *personnels*
+  (`<dossier personnel>/starters`). Créés depuis le formulaire de génération (« Enregistrer cette configuration comme
+  starter »), listés par `alpharust starters`, utilisés par `alpharust create <starter> <nom>` ou dans la GUI.
+- **Règles personnelles** : éditeur de la GUI (regex, ou checker existant + arguments JSON), test en direct, exemples
+  `bad` / `good` vérifiés avant l'écriture ; chargées avec les règles du dépôt sous l'identifiant `user/<nom>`.
+- **Profils personnels** : sélection de motifs vérifiés contre les règles existantes ; fusionnés avec ceux du dépôt.
+- **Promotion** : « Ajouter au dépôt » déplace l'élément vers `starters/`, `rules/custom/` ou `profiles/` pour le versionner.
+- **Installation automatique de Node.js** depuis l'Atelier (bouton « Installer Node.js »), en plus de `--install-tools`.
+- Le formulaire de génération suit un seul fil : 1. Framework et nom (+ contenu de départ, modèle facultatif) · 2. Design · 3. Langues (une seule langue ou multilingue) · 4. Fonctionnalités · 5. Réglages techniques (repliés) · 6. Exécution. Plus de « Options <framework> ».
+- Le nom « Concordia » disparaît de l'interface : « CSS pur » ; `--ui css` et le préréglage `css-pur` (les anciens noms restent acceptés).
+
+### Audit de décembre 2026 (ADR 0020)
+
+Corrections de l'audit complet, intégrées à cette version (la 0.4.0 n'avait pas encore été publiée : `Cargo.toml` indiquait
+encore 0.3.0, et `tests/release.rs` vérifie désormais que Cargo.toml, ce journal, les README et le tag concordent).
+
+**Sécurité et robustesse**
+- Annulation et délai maximal tuent tout l'arbre de processus (npm → node, composer → php…) : plus de blocage de la
+  lecture de la sortie, ni de job « en cours » indéfiniment sous Windows. La CLI intercepte Ctrl+C pour annuler proprement
+  (les commandes vivent dans leur propre groupe de processus sous Unix).
+- GUI : jeton d'accès aléatoire (URL d'ouverture → cookie `HttpOnly; SameSite=Strict`, ou en-tête `X-AlphaRust-Token`,
+  variable `ALPHARUST_GUI_TOKEN`) ; réservation atomique du job actif ; identifiants de job aléatoires ; journal plafonné.
+- Export ZIP : tout `.env*` sauf les modèles, clés privées, `auth.json`, bases et journaux WAL/SHM, `.git`, messages de
+  contact exclus ; liens symboliques jamais suivis ; plafond de 512 Mo.
+- `BETTER_AUTH_SECRET` : la génération échoue sans source d'aléa du système (plus de repli dérivé de l'heure).
+- SMTP : `notify`, `user` et `from_name` validés (injection de lignes dans `.env`) ; noms de projet : noms réservés de
+  Windows et point final refusés.
+- Racine AlphaRust : `rules/` **et** `profiles/` requis ; règles embarquées extraites dans le cache de l'utilisateur et non
+  dans un dossier temporaire partagé ; écriture du cache de règles atomique.
+
+**Lint**
+- Plus d'angle mort silencieux : fichiers de plus de 2 Mo ou illisibles signalés ; UTF-16 et Latin-1 lus ; `storage`,
+  `dist`, `vendor`, `.cache` et `staticfiles` ignorés seulement à la racine analysée.
+- `alpharust-ignore` sans nom ne masque plus les règles `error` ; `lint --report-ignores` ; fautes de frappe d'`apply`
+  détectées par `check-rules` ; `.gitignore` respecté (`--no-gitignore`, `respect_gitignore`).
+- Nouvelle clé de règle `scope: code` (commentaires ignorés) ; `no-eval` ne signale plus `model.eval()` ni `redis.eval(…)` ;
+  règles d'URLs, de chemins, d'injection et de code dynamique limitées au code.
+- Moteur parallèle (`rayon`), parcours `ignore`, globs `globset` (classes `[a-z]`, alternatives `{js,ts}`).
+- SARIF : chemins relatifs et `uriBaseId`, `partialFingerprints`, description et `helpUri` par règle ; téléversé dans
+  l'onglet Code scanning par la CI. Chaque violation JSON porte une `fingerprint`.
+
+**Chaîne d'approvisionnement et CI**
+- Actions épinglées par SHA, `permissions` minimales, `--locked` partout, outils Python de la CI épinglés et suivis par
+  Dependabot, attestations de provenance des releases (cargo-dist).
+- Dépendances npm de la plateforme Astro, squelette Laravel et pilotes pip bornés à une série majeure (`pins.rs`).
+- Le dépôt s'analyse lui-même en entier (`templates/` et `tests/` compris).
+- Astro : `create-astro` ne fait plus l'installation lui-même (son `install` interne avale les erreurs de délai ou de réseau
+  et sort en code 0, la génération continuait sans `node_modules`) ; une étape `install` explicite, fatale, la remplace.
+- `doctor` exige Node ≥ 22.23.4 (minimum de `create-astro` 5.3.1+ et d'Astro 7) au lieu de 22.12.
+- **Versions d'outils trouvées automatiquement** : si le `node`, le `php` ou le `python` du PATH est trop ancien, AlphaRust
+  cherche une version suffisante déjà installée par nvm / nvm-windows / Herd / fnm / Volta / asdf (Node), Laragon / XAMPP /
+  Herd / Scoop / Homebrew (PHP), pyenv / uv / Homebrew (Python) et la place devant le PATH **des seules commandes de la
+  génération** (le PATH du terminal n'est pas modifié). `doctor` l'indique : `Node.js 22.23.4 (via nvm)`.
+  `ALPHARUST_NO_TOOLCHAIN_SCAN=1` coupe cette recherche. Node.js manquant peut être installé avec nvm, nvm-windows, fnm ou
+  Volta (`generate --install-tools`, `doctor --install`, case « Installer les outils manquants » de la GUI).
+- Astro sous Windows : `astro add` est lancé avec `node` directement (pnpm réécrit `.bin/astro.cmd` pendant son exécution,
+  ce qui faisait échouer l'étape avec « 'ode' n'est pas reconnu »).
+- Formulaire de génération (GUI) et assistant : libellés en français courant (« CSS pur, sans Tailwind » au lieu de
+  « Concordia », « Fonctionnalités du site », « Comptes utilisateurs »…).
+
+**Documentation** : `SECURITY.md`, `CONTRIBUTING.md`, ADR 0020, README (Rust ≥ 1.89), docs à jour.
+
 ## [0.3.0] - 2026-11-25
 
 Version « qualité prouvée et publiée » : corrige les 19 constats de l'audit de novembre 2026 (C1–C3, I1–I8, M1–M9).

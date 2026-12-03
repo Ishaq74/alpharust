@@ -75,7 +75,11 @@ pub fn store(fingerprint: u64, rules: &[Rule]) {
         }
     }
     if let Ok(json) = serde_json::to_vec(&file) {
-        let _ = std::fs::write(path, json);
+        // écriture atomique : un lecteur concurrent ne voit jamais un fichier à moitié écrit
+        let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+        if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
 }
 

@@ -39,12 +39,12 @@ impl Starter {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Starter::None => "Aucun (squelette Laravel)",
-            Starter::BreezeBlade => "Breeze · Blade",
-            Starter::BreezeLivewire => "Breeze · Livewire",
-            Starter::BreezeReact => "Breeze · React (Inertia)",
-            Starter::BreezeVue => "Breeze · Vue (Inertia)",
-            Starter::BreezeApi => "Breeze · API",
+            Starter::None => "Projet vide (squelette officiel Laravel)",
+            Starter::BreezeBlade => "Application avec connexion : Breeze + Blade",
+            Starter::BreezeLivewire => "Application avec connexion : Breeze + Livewire",
+            Starter::BreezeReact => "Application avec connexion : Breeze + React",
+            Starter::BreezeVue => "Application avec connexion : Breeze + Vue",
+            Starter::BreezeApi => "API avec connexion : Breeze (sans interface)",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -239,6 +239,7 @@ pub fn tools(_req: &Request, o: &LaravelOptions) -> Vec<ToolStatus> {
             required: true,
             found: true,
             path: None,
+            via: None,
             version: Some(if missing.is_empty() {
                 "mbstring, openssl, tokenizer, ctype, xml, curl, pdo".into()
             } else {
@@ -277,7 +278,7 @@ pub fn steps(req: &Request, o: &LaravelOptions) -> Vec<Step> {
                 "composer",
                 &[
                     "create-project",
-                    "laravel/laravel",
+                    &format!("laravel/laravel:{}", super::pins::LARAVEL_SERIES),
                     &req.folder(),
                     "--prefer-dist",
                     "--no-interaction",
@@ -354,7 +355,7 @@ pub fn steps(req: &Request, o: &LaravelOptions) -> Vec<Step> {
     steps.push(Step::internal(
         "layer",
         Phase::Layer,
-        "Appliquer la couche AlphaRust (pages, modèle, migration, tests, docs)",
+        "Ajouter les fichiers AlphaRust (pages, modèle, migration, tests, documentation)",
         Internal::Layer(if o.ui {
             let mut v = vec!["common", "laravel"];
             if o.kit {
@@ -560,7 +561,7 @@ mod tests {
         let s = steps_with(|_| {});
         assert_eq!(
             display(&s, "create"),
-            "composer create-project laravel/laravel demo --prefer-dist --no-interaction"
+            "composer create-project laravel/laravel:^13.0 demo --prefer-dist --no-interaction"
         );
         let ids: Vec<&str> = s.iter().map(|s| s.id).collect();
         assert_eq!(

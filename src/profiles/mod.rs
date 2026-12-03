@@ -24,10 +24,18 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// Dossier des profils personnels de l'utilisateur.
+    pub fn user_dir() -> std::path::PathBuf {
+        crate::paths::user_dir().join("profiles")
+    }
+
+    /// Profils du dépôt, puis ceux de l'utilisateur (un profil du dépôt de même nom l'emporte).
     pub fn list() -> Result<Vec<String>> {
-        let root = crate::paths::profiles_dir();
         let mut names = Vec::new();
-        if root.exists() {
+        for root in [crate::paths::profiles_dir(), Self::user_dir()] {
+            if !root.exists() {
+                continue;
+            }
             for entry in fs::read_dir(&root)? {
                 let path = entry?.path();
                 if path.extension().and_then(|s| s.to_str()) == Some("toml") {
@@ -38,6 +46,7 @@ impl Profile {
             }
         }
         names.sort();
+        names.dedup();
         Ok(names)
     }
 
@@ -45,14 +54,18 @@ impl Profile {
         if name.is_empty() || name.contains(['/', '\\', '.']) {
             bail!("nom de profil invalide : `{name}`");
         }
-        let path = crate::paths::profiles_dir().join(format!("{name}.toml"));
-        if !path.exists() {
+        let file = format!("{name}.toml");
+        let path = [crate::paths::profiles_dir(), Self::user_dir()]
+            .into_iter()
+            .map(|d| d.join(&file))
+            .find(|p| p.exists());
+        let Some(path) = path else {
             bail!(
                 "profil `{}` introuvable (disponibles : {})",
                 name,
                 Self::list().unwrap_or_default().join(", ")
             );
-        }
+        };
         let content =
             fs::read_to_string(&path).with_context(|| format!("lecture du profil {name}"))?;
         let pf: ProfileFile =

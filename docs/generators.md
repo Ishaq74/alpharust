@@ -44,7 +44,7 @@ Les options d'un autre framework sont refusées (`generate rust x --pm pnpm` →
 | `-i/--integration` | `tailwind`, `mdx`, `sitemap`, `react`, `vue`, `svelte` (via `astro add`) |
 | `--site` | URL publique (exigée par `sitemap`, écrite dans `astro.config.mjs`) |
 | `--no-typecheck` | n'installe pas `@astrojs/check` |
-| `--preset` | `vitrine`, `blog-i18n`, `app-auth`, `saas-pg`, `concordia` (voir `alpharust presets`) |
+| `--preset` | `vitrine`, `blog-i18n`, `app-auth`, `saas-pg`, `css-pur` (voir `alpharust presets`) |
 | `--ui` | `none`, `starwind` (46 composants atomic), `concordia` (+ `--css-variant` ; les 46 composants d'atomic en CSS pur, même API que Starwind) |
 | `--theme-primary/-secondary/-accent` | palette de marque WCAG → `src/styles/themes/theme.css`, **tous les kits** |
 | `--db`, `--db-url` | `none`, `sqlite`, `postgres` (alias `pgsql`) (+ URL de développement : migrations appliquées) |
@@ -76,7 +76,7 @@ Wagtail : `--package` (paquets pip en plus), `--no-migrate`, `--db sqlite|postgr
 
 ## Contrôles et garde-fous
 
-* **Pré-vérification** : chaque outil requis est détecté avec sa version minimale (Node ≥ 22.12, PHP ≥ 8.3 + extensions,
+* **Pré-vérification** : chaque outil requis est détecté avec sa version minimale (Node ≥ 22.23.4, PHP ≥ 8.3 + extensions,
   Composer, Python ≥ 3.10 avec `venv`, Cargo ≥ 1.85…). S'il manque quelque chose, rien n'est créé et l'erreur indique
   comment l'installer.
 * **Compatibilités validées** avant tout travail : un seul framework d'îlots (react/vue/svelte), `sitemap` exige `--site`,

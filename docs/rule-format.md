@@ -13,8 +13,9 @@ pattern: "regex"             # règle regex (une ligne à la fois)
 checker: html-img-alt        # règle sémantique (voir docs/checks.md)
 args: { any: ["README*"] }   # arguments du checker
 message: "Message affiché"   # optionnel (défaut : premier titre du corps)
+scope: code                  # optionnel (défaut : any) : le motif ne regarde que le code, hors commentaires
 examples:                    # optionnel mais recommandé : exemples auto-testés
-  file: "example.html"       # nom de fichier fictif pour les checkers
+  file: "example.html"       # nom de fichier fictif (et son extension, pour `scope: code`)
   bad:  ["<img src=a.png>"]
   good: ['<img src=a.png alt="logo">']
 ---
@@ -36,6 +37,19 @@ Les clés inconnues sont refusées (une faute de frappe n'est jamais ignorée en
 
 `pattern` et `checker` sont exclusifs. La syntaxe regex est celle du crate `regex` (pas de look-around).
 
+### `scope`
+
+| Valeur | Effet |
+|--------|-------|
+| `any` (défaut) | le motif regarde tout le texte : secrets, marqueurs de tâches, documentation |
+| `code` | les **commentaires** (de ligne et de bloc, sur plusieurs lignes) sont retirés avant le test ; les chaînes de caractères sont conservées (`"https://…"` reste visible, `// https://…` non) |
+
+`scope: code` ne concerne que les règles à `pattern` et que les langages dont la syntaxe de commentaires est connue
+(Rust, JS/TS et famille C, CSS/SCSS, PHP, Python, shell/YAML/TOML, PowerShell, SQL, HTML/XML/Markdown) ; pour une autre
+extension, la règle regarde tout le texte. L'analyse est volontairement légère (une passe, pas de grammaire complète).
+Dans `examples`, `file:` donne l'extension utilisée pour retirer les commentaires. Les règles d'`eval`, d'URLs et de
+chemins en dur, d'injection de commandes et de code dynamique l'utilisent.
+
 ## Sélecteur `apply`
 
 Liste séparée par des virgules ; il suffit qu'un élément corresponde :
@@ -51,6 +65,9 @@ Liste séparée par des virgules ; il suffit qu'un élément corresponde :
 | `docs` | `docs` | Fichiers sous un dossier `docs/` |
 | nom exact | `package.json` | Nom de fichier |
 | mot-clé | `stripe`, `mysql`, `nodemailer` | Le chemin **ou le contenu** du fichier mentionne le mot |
+
+Un mot nu qui n'est pas un langage est un mot-clé de contexte : `alpharust check-rules` signale donc une probable faute de
+frappe sur un langage (`pyhton`, `javscript`), qui ne ferait jamais déclencher la règle.
 
 Les checkers « projet » (`require-glob`, `file-contains`) ignorent `apply` : ils s'exécutent une fois sur la racine.
 

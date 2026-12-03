@@ -14,6 +14,7 @@ pub const CONFIG_FILE: &str = ".alpharust.toml";
 /// exclude  = ["rules/**", "vendor/**"]  # globs relatifs à la racine analysée
 /// disable  = ["core/no-hardcoded-urls"] # ids/noms de règles (globs acceptés)
 /// fail_on  = "error"                  # error | warning | info
+/// respect_gitignore = true            # ignorer les fichiers écartés par les .gitignore (défaut : true)
 /// [severity]                          # surcharges de sévérité
 /// "core/no-todo-in-prod" = "warning"
 /// ```
@@ -26,6 +27,7 @@ pub struct Config {
     #[serde(default)]
     pub disable: Vec<String>,
     pub fail_on: Option<String>,
+    pub respect_gitignore: Option<bool>,
     #[serde(default)]
     pub severity: BTreeMap<String, String>,
 }

@@ -2,6 +2,7 @@
 name: no-command-injection
 apply: "*"
 severity: error
+scope: code
 pattern: "\\b(os\\.system|shell_exec|passthru|popen|proc_open|child_process\\.exec(Sync)?)\\s*\\(|\\bsystem\\s*\\(|shell\\s*=\\s*True"
 examples:
   bad:

@@ -138,7 +138,7 @@ pub fn steps(req: &Request, o: &RustOptions) -> Vec<Step> {
     steps.push(Step::internal(
         "layer",
         Phase::Layer,
-        "Appliquer la couche AlphaRust (tests, CI, docs, config qualité)",
+        "Ajouter les fichiers AlphaRust (tests, CI, documentation, réglages qualité)",
         Internal::Layer(vec!["common", "rust"]),
     ));
     steps.push(Step::internal(

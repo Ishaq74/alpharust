@@ -49,6 +49,7 @@ mod tests {
             rule_id: "core/r".into(),
             message: "m".into(),
             severity: sev.into(),
+            fingerprint: String::new(),
         }
     }
 

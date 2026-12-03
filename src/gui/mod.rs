@@ -8,9 +8,12 @@
 //!   le lint n'accepte que des chemins sous le dossier courant ou sous `sites/`.
 //! * Le client n'insère jamais de texte non échappé dans le DOM (`textContent` / helper `h()`).
 
+mod auth;
 mod export;
+mod jobs;
 
 use crate::engine::{self, composer};
+use crate::library::{self, RuleDraft};
 use crate::parser::Rule;
 use crate::profiles::Profile;
 use crate::scaffold::astro::{self, PackageManager, Template, TsLevel};
@@ -19,7 +22,9 @@ use crate::scaffold::platform;
 use crate::scaffold::projects;
 use crate::scaffold::rust as rust_gen;
 use crate::scaffold::theme;
-use crate::scaffold::{self, Event, Framework, Request};
+use crate::scaffold::toolchain;
+use crate::scaffold::tools;
+use crate::scaffold::{self, Framework, Request};
 use axum::{
     extract::{Path as UrlPath, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -27,20 +32,20 @@ use axum::{
         sse::{Event as SseEvent, KeepAlive, Sse},
         Html, IntoResponse, Response,
     },
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use futures_util::stream::{self, Stream};
+use jobs::{lock, Job, JobStatus, Jobs};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::watch;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Instant;
 
 pub const DEFAULT_PORT: u16 = 3000;
 
@@ -48,9 +53,6 @@ const INDEX_HTML: &str = include_str!("assets/index.html");
 const APP_CSS: &str = include_str!("assets/app.css");
 const APP_JS: &str = include_str!("assets/app.js");
 const FAVICON: &str = include_str!("assets/favicon.svg");
-
-/// Nombre maximal de jobs conservés en mémoire.
-const MAX_JOBS: usize = 20;
 
 // ---------------------------------------------------------------------------
 // Échappement HTML (utilisé pour les rares réponses HTML côté serveur)
@@ -71,141 +73,39 @@ pub fn esc(s: &str) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Jobs de génération
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum JobStatus {
-    Running,
-    Succeeded,
-    Failed,
-    Cancelled,
-}
-
-impl JobStatus {
-    fn as_str(self) -> &'static str {
-        match self {
-            JobStatus::Running => "running",
-            JobStatus::Succeeded => "succeeded",
-            JobStatus::Failed => "failed",
-            JobStatus::Cancelled => "cancelled",
-        }
-    }
-}
-
-struct Job {
-    id: String,
-    /// `generate` ou `task:<tâche>` (install, build, check, test, lint, update).
-    kind: String,
-    framework: Framework,
-    name: String,
-    target: String,
-    started_at: u64,
-    started: Instant,
-    cancel: Arc<AtomicBool>,
-    /// Événements sérialisés (JSON), dans l'ordre d'émission.
-    events: Mutex<Vec<String>>,
-    status: Mutex<JobStatus>,
-    elapsed_ms: Mutex<Option<u128>>,
-    tick: watch::Sender<usize>,
-}
-
-impl Job {
-    fn push(&self, ev: &Event) {
-        if let Ok(text) = serde_json::to_string(ev) {
-            let mut events = self.events.lock().unwrap();
-            events.push(text);
-            let n = events.len();
-            drop(events);
-            self.tick.send_replace(n);
-        }
-    }
-
-    fn status(&self) -> JobStatus {
-        *self.status.lock().unwrap()
-    }
-
-    fn finish(&self, status: JobStatus) {
-        *self.status.lock().unwrap() = status;
-        *self.elapsed_ms.lock().unwrap() = Some(self.started.elapsed().as_millis());
-        // réveille les flux SSE pour qu'ils constatent la fin
-        self.tick.send_modify(|n| *n += 1);
-    }
-
-    fn summary(&self) -> Value {
-        json!({
-            "id": self.id,
-            "kind": self.kind,
-            "framework": self.framework.id(),
-            "name": self.name,
-            "target": self.target,
-            "status": self.status().as_str(),
-            "started_at": self.started_at,
-            "elapsed_ms": *self.elapsed_ms.lock().unwrap(),
-            "events": self.events.lock().unwrap().len(),
-        })
-    }
-}
-
-#[derive(Default)]
-struct Jobs {
-    list: Mutex<Vec<Arc<Job>>>,
-}
-
-impl Jobs {
-    fn get(&self, id: &str) -> Option<Arc<Job>> {
-        self.list
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|j| j.id == id)
-            .cloned()
-    }
-
-    fn running(&self) -> Option<Arc<Job>> {
-        self.list
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|j| j.status() == JobStatus::Running)
-            .cloned()
-    }
-
-    fn insert(&self, job: Arc<Job>) {
-        let mut list = self.list.lock().unwrap();
-        list.push(job);
-        while list.len() > MAX_JOBS {
-            if let Some(i) = list.iter().position(|j| j.status() != JobStatus::Running) {
-                list.remove(i);
-            } else {
-                break;
-            }
-        }
-    }
-}
-
 #[derive(Clone)]
 struct AppState {
     port: u16,
     jobs: Arc<Jobs>,
-}
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    /// Jeton d'accès (voir [`auth`]) ; `None` : pas de contrôle (tests et intégrations en processus).
+    token: Option<Arc<str>>,
 }
 
 // ---------------------------------------------------------------------------
 // Utilitaires
 // ---------------------------------------------------------------------------
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    tokio::task::spawn_blocking(f)
-        .await
-        .expect("tâche interrompue")
+/// Exécute un travail bloquant hors du runtime async ; une tâche interrompue donne une réponse 500, pas un panic.
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Box<Response>> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| {
+        Box::new(error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("tâche interrompue : {e}"),
+        ))
+    })
+}
+
+async fn blocking_response(f: impl FnOnce() -> Response + Send + 'static) -> Response {
+    blocking(f).await.unwrap_or_else(|r| *r)
+}
+
+async fn blocking_json(f: impl FnOnce() -> Value + Send + 'static) -> Response {
+    match blocking(f).await {
+        Ok(v) => Json(v).into_response(),
+        Err(r) => *r,
+    }
 }
 
 fn error(status: StatusCode, msg: impl std::fmt::Display) -> Response {
@@ -245,6 +145,57 @@ async fn local_host_only(
         return error(StatusCode::FORBIDDEN, "hôte refusé");
     }
     next.run(req).await
+}
+
+fn denied_page() -> Response {
+    let mut res = (
+        StatusCode::UNAUTHORIZED,
+        Html(
+            "<!doctype html><meta charset=\"utf-8\"><title>AlphaRust</title>\
+             <p>Accès refusé : ouvrez l'adresse complète affichée dans le terminal par <code>alpharust gui</code> \
+             (elle contient <code>?token=…</code>).</p>",
+        ),
+    )
+        .into_response();
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
+/// Jeton d'accès (voir [`auth`]) : l'URL d'ouverture le dépose en cookie, puis chaque requête le présente
+/// (cookie ou `X-AlphaRust-Token`). `/healthz` reste libre : il ne révèle rien.
+async fn require_token(
+    State(st): State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let Some(expected) = st.token.clone() else {
+        return next.run(req).await;
+    };
+    let path = req.uri().path().to_string();
+    if path == "/healthz" {
+        return next.run(req).await;
+    }
+    if let Some(t) = auth::from_query(req.method(), &path, req.uri().query()) {
+        if auth::same(&t, &expected) {
+            let mut res = Response::new(axum::body::Body::empty());
+            *res.status_mut() = StatusCode::SEE_OTHER;
+            res.headers_mut()
+                .insert(header::LOCATION, HeaderValue::from_static("/"));
+            if let Ok(v) = HeaderValue::from_str(&auth::cookie_header(&expected)) {
+                res.headers_mut().insert(header::SET_COOKIE, v);
+            }
+            return res;
+        }
+    }
+    match auth::presented(req.headers()) {
+        Some(t) if auth::same(&t, &expected) => next.run(req).await,
+        _ if path == "/" => denied_page(),
+        _ => error(
+            StatusCode::UNAUTHORIZED,
+            "jeton d'accès manquant ou invalide",
+        ),
+    }
 }
 
 /// Chemin analysable : sous le dossier courant ou sous `sites/` (après résolution des liens).
@@ -340,23 +291,51 @@ fn site_langs() -> Vec<Value> {
         .collect()
 }
 
+/// Composants du design kit (contrat `catalog.toml`) : mêmes noms en Starwind, CSS pur, Blade et gabarits Django.
+fn component_catalog() -> Vec<Value> {
+    let Some((_, raw)) = crate::scaffold::layer::files("design-kit")
+        .into_iter()
+        .find(|(p, _)| p == "catalog.toml")
+    else {
+        return Vec::new();
+    };
+    let Ok(doc) = toml::from_str::<toml::Value>(raw) else {
+        return Vec::new();
+    };
+    doc.get("component")
+        .and_then(toml::Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|c| {
+                    let name = c.get("name")?.as_str()?;
+                    let parts = c
+                        .get("parts")
+                        .and_then(toml::Value::as_array)
+                        .map_or(0, Vec::len);
+                    Some(json!({ "name": name, "kind": c.get("kind").and_then(toml::Value::as_str).unwrap_or("css"), "parts": parts }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn framework_schema() -> Value {
     json!([
         {
             "id": "astro", "label": Framework::Astro.label(), "tool": Framework::Astro.official_tool(),
-            "description": "Site statique ou hybride : create-astro officiel, intégrations via `astro add`, types vérifiés par `astro check`.",
+            "description": "Sites web rapides : vitrine, blog, application. Créé avec l'outil officiel Astro.",
             "options": {
                 "package_manager": PackageManager::ALL.iter().map(|p| p.id()).collect::<Vec<_>>(),
                 "template": Template::ALL.iter().map(|t| json!({
                     "id": t.id(),
-                    "label": match t { Template::Alpharust => "AlphaRust (minimal + structure complète)", Template::Minimal => "Minimal (officiel)", Template::Basics => "Basics (officiel)", Template::Blog => "Blog (officiel)" },
+                    "label": match t { Template::Alpharust => "Site complet AlphaRust (pages, référencement, thème clair/sombre, blog)", Template::Minimal => "Projet vide (modèle officiel d'Astro)", Template::Basics => "Exemple officiel d'Astro", Template::Blog => "Blog officiel d'Astro" },
                 })).collect::<Vec<_>>(),
                 "typescript": TsLevel::ALL.iter().map(|t| t.id()).collect::<Vec<_>>(),
                 "integrations": astro::INTEGRATIONS.iter().map(|(n, d)| json!({"id": n, "description": d})).collect::<Vec<_>>(),
                 "ui": [
-                    {"id": "none", "label": "Aucun (CSS du template)"},
-                    {"id": "starwind", "label": "Tailwind + Starwind UI (outil officiel)"},
-                    {"id": "concordia", "label": "Concordia (CSS pur, tous les composants)"},
+                    {"id": "none", "label": "Design simple fourni avec le projet"},
+                    {"id": "starwind", "label": "Tailwind + composants Starwind (boutons, menus, formulaires…)"},
+                    {"id": "concordia", "label": "CSS pur, sans Tailwind (mêmes composants, jeux de couleurs au choix)"},
                 ],
                 "database": [
                     {"id": "none", "label": "Aucune"},
@@ -391,7 +370,7 @@ fn framework_schema() -> Value {
         },
         {
             "id": "laravel", "label": Framework::Laravel.label(), "tool": Framework::Laravel.official_tool(),
-            "description": "Application PHP : `composer create-project laravel/laravel`, kit Breeze optionnel, migrations et tests exécutés.",
+            "description": "Applications web en PHP (comptes, base de données, administration). Créé avec l'outil officiel Laravel.",
             "options": {
                 "starter": Starter::ALL.iter().map(|s| json!({"id": s.id(), "label": s.label()})).collect::<Vec<_>>(),
                 "database": Database::ALL.iter().map(|d| json!({"id": d.id(), "label": match d {
@@ -402,17 +381,16 @@ fn framework_schema() -> Value {
                     Database::Sqlsrv => "SQL Server (sqlsrv)",
                 }})).collect::<Vec<_>>(),
                 "ui": [
-                    {"id": "off", "label": "Aucun (squelette seul)"},
-                    {"id": "none", "label": "Site sans kit (vous apportez vos styles)"},
-                    {"id": "css", "label": "CSS pur (design kit)"},
-                    {"id": "starwind", "label": "Tailwind + Starwind"},
+                    {"id": "none", "label": "Sans design (vous apportez vos styles)"},
+                    {"id": "css", "label": "CSS pur, sans Tailwind"},
+                    {"id": "starwind", "label": "Tailwind + composants Starwind"},
                 ],
                 "site_langs": site_langs(),
             }
         },
         {
             "id": "wagtail", "label": Framework::Wagtail.label(), "tool": Framework::Wagtail.official_tool(),
-            "description": "CMS Django : venv Python, `pip install wagtail`, `wagtail start`, migrations, check et tests.",
+            "description": "Site dont les pages s'éditent depuis un espace d'administration (Python / Django). Créé avec l'outil officiel Wagtail.",
             "options": {
                 "database": crate::scaffold::wagtail::WagtailDb::ALL.iter().map(|d| json!({"id": d.id(), "label": match d {
                     crate::scaffold::wagtail::WagtailDb::Sqlite => "SQLite",
@@ -420,17 +398,16 @@ fn framework_schema() -> Value {
                     crate::scaffold::wagtail::WagtailDb::Mysql => "MySQL",
                 }})).collect::<Vec<_>>(),
                 "ui": [
-                    {"id": "off", "label": "Aucun (squelette seul)"},
-                    {"id": "none", "label": "Site sans kit (vous apportez vos styles)"},
-                    {"id": "css", "label": "CSS pur (design kit)"},
-                    {"id": "starwind", "label": "Tailwind + Starwind"},
+                    {"id": "none", "label": "Sans design (vous apportez vos styles)"},
+                    {"id": "css", "label": "CSS pur, sans Tailwind"},
+                    {"id": "starwind", "label": "Tailwind + composants Starwind"},
                 ],
                 "site_langs": site_langs(),
             }
         },
         {
             "id": "rust", "label": Framework::Rust.label(), "tool": Framework::Rust.official_tool(),
-            "description": "Crate Rust : `cargo new`, dépendances via `cargo add`, tests, rustfmt et clippy.",
+            "description": "Programme ou bibliothèque en Rust. Créé avec l'outil officiel cargo.",
             "options": {
                 "kind": ["bin", "lib"],
                 "edition": ["2018", "2021", "2024"],
@@ -440,34 +417,34 @@ fn framework_schema() -> Value {
     ])
 }
 
-async fn api_meta() -> Json<Value> {
-    Json(
-        blocking(|| {
-            let rules = Rule::load_all().unwrap_or_default();
-            let composed = composer::compose(rules.clone());
-            let profiles: Vec<Value> = Profile::list()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|name| {
-                    let n = Profile::load(&name)
-                        .map(|p| p.select(rules.clone()).len())
-                        .unwrap_or(0);
-                    json!({ "name": name, "rules": n })
-                })
-                .collect();
-            json!({
-                "name": "AlphaRust",
-                "version": env!("CARGO_PKG_VERSION"),
-                "cwd": std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default(),
-                "sites_dir": crate::paths::sites_dir().display().to_string(),
-                "rules": composed.len(),
-                "checkers": crate::checkers::catalog().len(),
-                "profiles": profiles,
-                "frameworks": framework_schema(),
+async fn api_meta() -> Response {
+    blocking_json(|| {
+        let rules = Rule::load_all().unwrap_or_default();
+        let composed = composer::compose(rules.clone());
+        let profiles: Vec<Value> = Profile::list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| {
+                let n = Profile::load(&name)
+                    .map(|p| p.select(rules.clone()).len())
+                    .unwrap_or(0);
+                json!({ "name": name, "rules": n })
             })
+            .collect();
+        json!({
+            "name": "AlphaRust",
+            "version": env!("CARGO_PKG_VERSION"),
+            "cwd": std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default(),
+            "sites_dir": crate::paths::sites_dir().display().to_string(),
+            "rules": composed.len(),
+            "checkers": crate::checkers::catalog().len(),
+            "profiles": profiles,
+            "frameworks": framework_schema(),
+            "components": component_catalog(),
+            "modules": crate::modules::describe(),
         })
-        .await,
-    )
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -483,17 +460,16 @@ async fn api_doctor(Query(q): Query<DoctorQuery>) -> Response {
             None => return error(StatusCode::BAD_REQUEST, format!("framework inconnu : {s}")),
         },
     };
-    let out = blocking(move || {
-        frameworks
+    blocking_json(move || {
+        json!(frameworks
             .into_iter()
             .map(|f| {
                 let (tools, missing) = tools_json(&Request::new(f, "doctor"));
                 json!({ "framework": f.id(), "label": f.label(), "ready": missing.is_none(), "missing": missing, "tools": tools })
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>())
     })
-    .await;
-    Json(json!(out)).into_response()
+    .await
 }
 
 /// La destination est imposée : `sites/<nom>`.
@@ -514,7 +490,7 @@ async fn api_plan(
     if let Err(e) = req.validate() {
         return error(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}"));
     }
-    blocking(move || match scaffold::plan(&req) {
+    blocking_response(move || match scaffold::plan(&req) {
         Ok(plan) => {
             let (tools, missing) = tools_json(&req);
             let ready = missing.is_none();
@@ -550,7 +526,13 @@ async fn api_job_create(
     if let Err(e) = req.validate() {
         return error(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}"));
     }
-    if let Some(j) = st.jobs.running() {
+    let job = Job::new(
+        "generate".into(),
+        req.framework(),
+        req.name.clone(),
+        req.target().display().to_string(),
+    );
+    if let Err(j) = st.jobs.try_start(job.clone()) {
         return error(
             StatusCode::CONFLICT,
             format!(
@@ -560,23 +542,6 @@ async fn api_job_create(
             ),
         );
     }
-    let id = format!("{:x}{:04x}", now_secs(), st.jobs.list.lock().unwrap().len());
-    let (tick, _) = watch::channel(0usize);
-    let job = Arc::new(Job {
-        id: id.clone(),
-        kind: "generate".into(),
-        framework: req.framework(),
-        name: req.name.clone(),
-        target: req.target().display().to_string(),
-        started_at: now_secs(),
-        started: Instant::now(),
-        cancel: Arc::new(AtomicBool::new(false)),
-        events: Mutex::new(Vec::new()),
-        status: Mutex::new(JobStatus::Running),
-        elapsed_ms: Mutex::new(None),
-        tick,
-    });
-    st.jobs.insert(job.clone());
     let worker = job.clone();
     std::thread::spawn(move || {
         let result = scaffold::execute(&req, &mut |ev| worker.push(&ev), &worker.cancel);
@@ -591,8 +556,9 @@ async fn api_job_create(
 }
 
 async fn api_jobs(State(st): State<AppState>) -> Json<Value> {
-    let list = st.jobs.list.lock().unwrap();
-    Json(json!(list
+    Json(json!(st
+        .jobs
+        .snapshot()
         .iter()
         .rev()
         .map(|j| j.summary())
@@ -623,7 +589,7 @@ async fn api_job_zip(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -
     }
     let name = job.name.clone();
     let download_name = name.clone();
-    let packed = tokio::task::spawn_blocking(move || export::project_zip_bytes(&root, &name)).await;
+    let packed = blocking(move || export::project_zip_bytes(&root, &name)).await;
     match packed {
         Ok(Ok((bytes, _n))) => {
             let file = format!("{}.zip", download_name.replace(char::is_whitespace, "-"));
@@ -638,7 +604,7 @@ async fn api_job_zip(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -
             res
         }
         Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")),
+        Err(r) => *r,
     }
 }
 
@@ -685,7 +651,7 @@ async fn api_job_events(
                 .map(|i| i + 1)
         })
         .unwrap_or(0);
-    let rx = job.tick.subscribe();
+    let rx = job.subscribe();
     let s: std::pin::Pin<Box<dyn Stream<Item = Result<SseEvent, Infallible>> + Send>> = Box::pin(
         stream::unfold(
             (job, rx, from, false),
@@ -694,7 +660,7 @@ async fn api_job_events(
                     return None;
                 }
                 loop {
-                    let next = job.events.lock().unwrap().get(idx).cloned();
+                    let next = lock(&job.events).get(idx).cloned();
                     if let Some(text) = next {
                         let ev = SseEvent::default().id(idx.to_string()).data(text);
                         idx += 1;
@@ -703,9 +669,9 @@ async fn api_job_events(
                     if job.status() != JobStatus::Running {
                         // tous les événements sont partis : message de clôture
                         let end = SseEvent::default().event("end").data(
-                        json!({ "status": job.status().as_str(), "elapsed_ms": *job.elapsed_ms.lock().unwrap() })
-                            .to_string(),
-                    );
+                            json!({ "status": job.status().as_str(), "elapsed_ms": *lock(&job.elapsed_ms) })
+                                .to_string(),
+                        );
                         return Some((Ok(end), (job, rx, idx, true)));
                     }
                     if rx.changed().await.is_err() {
@@ -722,49 +688,47 @@ async fn api_job_events(
 // API : projets, lint, règles
 // ---------------------------------------------------------------------------
 
-async fn api_projects() -> Json<Value> {
-    Json(
-        blocking(|| {
-            let dir = crate::paths::sites_dir();
-            let mut out: Vec<Value> = Vec::new();
-            if let Ok(rd) = std::fs::read_dir(&dir) {
-                for e in rd.flatten() {
-                    let p = e.path();
-                    if !p.is_dir() {
-                        continue;
+async fn api_projects() -> Response {
+    blocking_json(|| {
+        let dir = crate::paths::sites_dir();
+        let mut out: Vec<Value> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if !p.is_dir() {
+                    continue;
+                }
+                let name = e.file_name().to_string_lossy().into_owned();
+                match projects::inspect(&p) {
+                    Some(info) => {
+                        let manifest = std::fs::read_to_string(p.join(scaffold::MANIFEST))
+                            .ok()
+                            .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+                        let mut v = serde_json::to_value(&info).unwrap_or(Value::Null);
+                        v["generated"] = json!(true);
+                        v["created"] = json!(info.created_at);
+                        v["official_tool"] = manifest
+                            .as_ref()
+                            .and_then(|m| m.get("official_tool"))
+                            .cloned()
+                            .unwrap_or(Value::Null);
+                        out.push(v);
                     }
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    match projects::inspect(&p) {
-                        Some(info) => {
-                            let manifest = std::fs::read_to_string(p.join(scaffold::MANIFEST))
-                                .ok()
-                                .and_then(|t| serde_json::from_str::<Value>(&t).ok());
-                            let mut v = serde_json::to_value(&info).unwrap_or(Value::Null);
-                            v["generated"] = json!(true);
-                            v["created"] = json!(info.created_at);
-                            v["official_tool"] = manifest
-                                .as_ref()
-                                .and_then(|m| m.get("official_tool"))
-                                .cloned()
-                                .unwrap_or(Value::Null);
-                            out.push(v);
-                        }
-                        None => out.push(json!({
-                            "name": name,
-                            "path": p.display().to_string(),
-                            "generated": false,
-                            "framework": null,
-                            "tasks": [],
-                            "features": [],
-                        })),
-                    }
+                    None => out.push(json!({
+                        "name": name,
+                        "path": p.display().to_string(),
+                        "generated": false,
+                        "framework": null,
+                        "tasks": [],
+                        "features": [],
+                    })),
                 }
             }
-            out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-            json!({ "dir": dir.display().to_string(), "projects": out })
-        })
-        .await,
-    )
+        }
+        out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        json!({ "dir": dir.display().to_string(), "projects": out })
+    })
+    .await
 }
 
 /// Lance une tâche (install, build, check, test, lint, update) sur un projet généré, sous forme de job.
@@ -796,29 +760,18 @@ async fn api_project_task(
     if let Err(e) = projects::command(&project, task) {
         return error(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}"));
     }
-    if let Some(j) = st.jobs.running() {
+    let job = Job::new(
+        format!("task:{}", task.id()),
+        project.framework,
+        project.name.clone(),
+        project.path.clone(),
+    );
+    if let Err(j) = st.jobs.try_start(job.clone()) {
         return error(
             StatusCode::CONFLICT,
             format!("une tâche est déjà en cours ({} « {} »)", j.kind, j.name),
         );
     }
-    let id = format!("{:x}{:04x}", now_secs(), st.jobs.list.lock().unwrap().len());
-    let (tick, _) = watch::channel(0usize);
-    let job = Arc::new(Job {
-        id,
-        kind: format!("task:{}", task.id()),
-        framework: project.framework,
-        name: project.name.clone(),
-        target: project.path.clone(),
-        started_at: now_secs(),
-        started: Instant::now(),
-        cancel: Arc::new(AtomicBool::new(false)),
-        events: Mutex::new(Vec::new()),
-        status: Mutex::new(JobStatus::Running),
-        elapsed_ms: Mutex::new(None),
-        tick,
-    });
-    st.jobs.insert(job.clone());
     let worker = job.clone();
     std::thread::spawn(move || {
         let result = projects::run(&project, task, &mut |ev| worker.push(&ev), &worker.cancel);
@@ -869,7 +822,7 @@ fn run_lint(q: &LintQuery) -> Result<(PathBuf, engine::LintReport, u128), (Statu
 }
 
 async fn api_lint(Query(q): Query<LintQuery>) -> Response {
-    blocking(move || match run_lint(&q) {
+    blocking_response(move || match run_lint(&q) {
         Ok((path, r, ms)) => Json(json!({
             "path": path.display().to_string(),
             "profile": r.profile,
@@ -881,6 +834,8 @@ async fn api_lint(Query(q): Query<LintQuery>) -> Response {
                 "warning": r.count("warning"),
                 "info": r.count("info"),
             },
+            "skipped": r.skipped,
+            "suppressed": r.suppressed.len(),
             "violations": r.violations,
         }))
         .into_response(),
@@ -890,7 +845,7 @@ async fn api_lint(Query(q): Query<LintQuery>) -> Response {
 }
 
 async fn api_sarif(Query(q): Query<LintQuery>) -> Response {
-    blocking(move || match run_lint(&q) {
+    blocking_response(move || match run_lint(&q) {
         Ok((_, r, _)) => (
             [
                 (header::CONTENT_TYPE, "application/sarif+json"),
@@ -912,6 +867,7 @@ fn rule_summary(r: &Rule) -> Value {
         "id": r.id,
         "name": r.name,
         "category": r.id.split('/').next().unwrap_or(""),
+        "source": if r.id.starts_with("user/") { library::SOURCE_USER } else { library::SOURCE_REPO },
         "severity": r.severity,
         "apply": r.apply,
         "kind": r.kind(),
@@ -919,25 +875,24 @@ fn rule_summary(r: &Rule) -> Value {
     })
 }
 
-async fn api_rules() -> Json<Value> {
-    Json(
-        blocking(|| {
-            let rules = composer::compose(Rule::load_all().unwrap_or_default());
-            json!(rules.iter().map(rule_summary).collect::<Vec<_>>())
-        })
-        .await,
-    )
+async fn api_rules() -> Response {
+    blocking_json(|| {
+        let rules = composer::compose(Rule::load_all().unwrap_or_default());
+        json!(rules.iter().map(rule_summary).collect::<Vec<_>>())
+    })
+    .await
 }
 
 async fn api_rule(Query(q): Query<HashMap<String, String>>) -> Response {
     let id = q.get("id").cloned().unwrap_or_default();
-    blocking(move || {
+    blocking_response(move || {
         let rules = Rule::load_all().unwrap_or_default();
         match rules.iter().find(|r| r.id == id) {
             Some(r) => {
                 let mut v = rule_summary(r);
                 v["pattern"] = json!(r.pattern);
                 v["checker"] = json!(r.checker);
+                v["scope"] = json!(r.scope);
                 v["args"] = json!(r.args);
                 v["description"] = json!(r.description);
                 v["examples"] = json!({ "bad": r.examples.bad, "good": r.examples.good });
@@ -957,13 +912,262 @@ async fn api_checkers() -> Json<Value> {
 }
 
 // ---------------------------------------------------------------------------
+// API : atelier (starters, règles, profils, outils)
+// ---------------------------------------------------------------------------
+
+/// Les `POST` / `DELETE` de l'atelier : origine locale vérifiée, travail sur le disque hors du runtime async.
+macro_rules! guard_origin {
+    ($st:expr, $headers:expr) => {
+        if !same_origin(&$headers, $st.port) {
+            return error(StatusCode::FORBIDDEN, "origine refusée");
+        }
+    };
+}
+
+fn bad_request(e: impl std::fmt::Display) -> Response {
+    error(StatusCode::UNPROCESSABLE_ENTITY, e)
+}
+
+async fn api_library() -> Response {
+    blocking_json(|| {
+        let user = crate::paths::user_dir();
+        let root = crate::paths::root();
+        let repo_ok = root.join("rules").is_dir() && root.join("profiles").is_dir();
+        json!({
+            "user_dir": user.display().to_string(),
+            "repo_dir": root.display().to_string(),
+            "can_promote": repo_ok,
+            "starters": library::list_starters(&user, &root)
+                .iter()
+                .map(library::Starter::summary)
+                .collect::<Vec<_>>(),
+            "profiles": library::profiles_info(&user, &crate::paths::profiles_dir()),
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct StarterBody {
+    id: String,
+    label: String,
+    #[serde(default)]
+    description: String,
+    request: Value,
+}
+
+async fn api_starter_save(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<StarterBody>,
+) -> Response {
+    guard_origin!(st, headers);
+    blocking_response(move || {
+        match library::save_starter(
+            &crate::paths::user_dir(),
+            &b.id,
+            &b.label,
+            &b.description,
+            &b.request,
+        ) {
+            Ok(s) => (StatusCode::CREATED, Json(s.summary())).into_response(),
+            Err(e) => bad_request(format!("{e:#}")),
+        }
+    })
+    .await
+}
+
+async fn api_starter_delete(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    guard_origin!(st, headers);
+    blocking_response(
+        move || match library::delete_starter(&crate::paths::user_dir(), &id) {
+            Ok(()) => Json(json!({ "ok": true })).into_response(),
+            Err(e) => error(StatusCode::NOT_FOUND, format!("{e:#}")),
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct PromoteBody {
+    kind: String,
+    id: String,
+}
+
+async fn api_promote(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<PromoteBody>,
+) -> Response {
+    guard_origin!(st, headers);
+    blocking_response(move || {
+        match library::promote(
+            &crate::paths::user_dir(),
+            &crate::paths::root(),
+            &b.kind,
+            &b.id,
+        ) {
+            Ok(path) => Json(json!({ "path": path })).into_response(),
+            Err(e) => bad_request(format!("{e:#}")),
+        }
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct RuleTestBody {
+    rule: RuleDraft,
+    #[serde(default)]
+    sample: String,
+    #[serde(default)]
+    file: String,
+}
+
+async fn api_rule_test(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<RuleTestBody>,
+) -> Response {
+    guard_origin!(st, headers);
+    blocking_response(
+        move || match library::test_rule(&b.rule, &b.sample, &b.file) {
+            Ok(hits) => Json(json!({ "matches": hits })).into_response(),
+            Err(e) => bad_request(format!("{e:#}")),
+        },
+    )
+    .await
+}
+
+async fn api_rule_save(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(draft): Json<RuleDraft>,
+) -> Response {
+    guard_origin!(st, headers);
+    blocking_response(
+        move || match library::save_rule(&crate::paths::user_dir(), &draft) {
+            Ok(id) => (StatusCode::CREATED, Json(json!({ "id": id }))).into_response(),
+            Err(e) => bad_request(format!("{e:#}")),
+        },
+    )
+    .await
+}
+
+async fn api_rule_delete(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    guard_origin!(st, headers);
+    let id = q.get("id").cloned().unwrap_or_default();
+    blocking_response(
+        move || match library::delete_rule(&crate::paths::user_dir(), &id) {
+            Ok(()) => Json(json!({ "ok": true })).into_response(),
+            Err(e) => error(StatusCode::NOT_FOUND, format!("{e:#}")),
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct ProfileBody {
+    name: String,
+    #[serde(default)]
+    description: String,
+    rules: Vec<String>,
+}
+
+async fn api_profile_save(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<ProfileBody>,
+) -> Response {
+    guard_origin!(st, headers);
+    blocking_response(move || {
+        match library::save_profile(&crate::paths::user_dir(), &b.name, &b.description, &b.rules) {
+            Ok(()) => (StatusCode::CREATED, Json(json!({ "name": b.name }))).into_response(),
+            Err(e) => bad_request(format!("{e:#}")),
+        }
+    })
+    .await
+}
+
+async fn api_profile_delete(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    guard_origin!(st, headers);
+    let name = q.get("name").cloned().unwrap_or_default();
+    blocking_response(
+        move || match library::delete_profile(&crate::paths::user_dir(), &name) {
+            Ok(()) => Json(json!({ "ok": true })).into_response(),
+            Err(e) => error(StatusCode::NOT_FOUND, format!("{e:#}")),
+        },
+    )
+    .await
+}
+
+/// Installe Node.js (nvm, fnm ou Volta) : un job comme une génération, suivi par le même flux d'événements.
+async fn api_tools_install(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    guard_origin!(st, headers);
+    let job = Job::new(
+        "install".into(),
+        Framework::Astro,
+        "Node.js".into(),
+        String::new(),
+    );
+    if let Err(j) = st.jobs.try_start(job.clone()) {
+        return error(
+            StatusCode::CONFLICT,
+            format!("une tâche est déjà en cours ({} « {} »)", j.kind, j.name),
+        );
+    }
+    let worker = job.clone();
+    std::thread::spawn(move || {
+        let note = |message: String| worker.push(&scaffold::Event::Note { message });
+        let result = toolchain::install(&tools::NODE, &worker.cancel, &mut |l| note(l.to_string()));
+        let status = match result {
+            Ok(m) => {
+                note(m);
+                JobStatus::Succeeded
+            }
+            Err(e) => {
+                worker.push(&scaffold::Event::Failed {
+                    message: format!("{e:#}"),
+                    step: None,
+                });
+                if worker.cancel.load(Ordering::Relaxed) {
+                    JobStatus::Cancelled
+                } else {
+                    JobStatus::Failed
+                }
+            }
+        };
+        worker.finish(status);
+    });
+    (StatusCode::ACCEPTED, Json(job.summary())).into_response()
+}
+
+// ---------------------------------------------------------------------------
 // Routeur
 // ---------------------------------------------------------------------------
 
+/// Routeur sans jeton d'accès : tests et intégrations en processus. `alpharust gui` passe par
+/// [`router_with_token`].
 pub fn router(port: u16) -> Router {
+    router_with_token(port, None)
+}
+
+pub fn router_with_token(port: u16, token: Option<String>) -> Router {
     let state = AppState {
         port,
         jobs: Arc::new(Jobs::default()),
+        token: token.map(Arc::from),
     };
     Router::new()
         .route("/", get(index))
@@ -992,10 +1196,22 @@ pub fn router(port: u16) -> Router {
         .route("/api/theme/check", post(api_theme_check))
         .route("/api/lint", get(api_lint))
         .route("/api/sarif", get(api_sarif))
-        .route("/api/rules", get(api_rules))
-        .route("/api/rule", get(api_rule))
+        .route("/api/rule", get(api_rule).delete(api_rule_delete))
+        .route("/api/rules/test", post(api_rule_test))
+        .route("/api/rules", get(api_rules).post(api_rule_save))
         .route("/api/checkers", get(api_checkers))
+        .route("/api/library", get(api_library))
+        .route("/api/starters", post(api_starter_save))
+        .route("/api/starters/{id}", delete(api_starter_delete))
+        .route("/api/promote", post(api_promote))
+        .route("/api/profiles", post(api_profile_save))
+        .route("/api/profile", delete(api_profile_delete))
+        .route("/api/tools/install", post(api_tools_install))
         .route("/healthz", get(|| async { "ok" }))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            require_token,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             local_host_only,
@@ -1005,11 +1221,15 @@ pub fn router(port: u16) -> Router {
 
 pub async fn run(port: u16) -> anyhow::Result<()> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let token = auth::new_token()?;
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|e| anyhow::anyhow!("impossible d'écouter sur {addr} : {e}"))?;
-    println!("AlphaRust GUI running at http://{addr}");
-    axum::serve(listener, router(port)).await?;
+    println!("AlphaRust GUI running at http://{addr}/?token={token}");
+    println!(
+        "Ouvrez cette adresse complète : le jeton protège l'accès (cookie, puis redirection)."
+    );
+    axum::serve(listener, router_with_token(port, Some(token))).await?;
     Ok(())
 }
 
@@ -1046,30 +1266,5 @@ mod unit {
         assert!(safe_path("/etc").is_err());
         assert!(safe_path("../../../../etc").is_err());
         assert!(safe_path("/definitely/not/here").is_err());
-    }
-
-    #[test]
-    fn jobs_keep_a_bounded_history() {
-        let jobs = Jobs::default();
-        for i in 0..(MAX_JOBS + 5) {
-            let (tick, _) = watch::channel(0);
-            let job = Arc::new(Job {
-                id: i.to_string(),
-                kind: "generate".into(),
-                framework: Framework::Rust,
-                name: "x".into(),
-                target: "t".into(),
-                started_at: 0,
-                started: Instant::now(),
-                cancel: Arc::new(AtomicBool::new(false)),
-                events: Mutex::new(vec![]),
-                status: Mutex::new(JobStatus::Succeeded),
-                elapsed_ms: Mutex::new(None),
-                tick,
-            });
-            jobs.insert(job);
-        }
-        assert_eq!(jobs.list.lock().unwrap().len(), MAX_JOBS);
-        assert!(jobs.get("0").is_none() && jobs.get("24").is_some());
     }
 }

@@ -11,10 +11,26 @@ updates:
     groups:
       rust:
         patterns: ["*"]
+  # Les actions sont épinglées par SHA dans les workflows : Dependabot relève le SHA et le commentaire de version.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
     groups:
       actions:
+        patterns: ["*"]
+  # Outils Python de la CI (ruff, pytest ; Playwright et Pillow pour les contrôles de parité).
+  - package-ecosystem: pip
+    directory: /tools/dsgen
+    schedule:
+      interval: weekly
+    groups:
+      python-ci:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /docs/screenshots/scripts
+    schedule:
+      interval: weekly
+    groups:
+      python-checks:
         patterns: ["*"]

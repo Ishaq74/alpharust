@@ -127,6 +127,38 @@ fn lint_sarif_and_json_outputs_are_pure_json() {
 }
 
 #[test]
+fn lint_reports_unscanned_files_and_suppressions_on_stderr_only() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("big.js"), vec![b'a'; 2 * 1024 * 1024 + 1]).unwrap();
+    // règle `error` nommée : masquée, mais comptée (l'appel est coupé en deux pour que ce fichier reste propre)
+    std::fs::write(
+        dir.path().join("a.js"),
+        ["ev", "al(x); // alpharust-ignore: no-eval\n"].concat(),
+    )
+    .unwrap();
+    let path = dir.path().to_str().unwrap();
+    let (out, err, code) = text(&run(&[
+        "lint",
+        path,
+        "--profile",
+        "core",
+        "--json",
+        "--report-ignores",
+    ]));
+    assert_eq!(code, 0, "{err}");
+    let json: serde_json::Value = serde_json::from_str(&out).expect("stdout reste du JSON pur");
+    assert!(json.as_array().unwrap().is_empty());
+    assert!(
+        err.contains("NON analysé") && err.contains("big.js"),
+        "{err}"
+    );
+    assert!(
+        err.contains("masquée") && err.contains("core/no-eval"),
+        "{err}"
+    );
+}
+
+#[test]
 fn works_from_any_directory() {
     let dir = tempfile::tempdir().unwrap();
     let (out, _, code) = text(
@@ -177,6 +209,44 @@ fn generate_dry_run_prints_the_official_commands_for_each_framework() {
 }
 
 #[test]
+fn starters_are_listed_and_create_uses_them() {
+    let user = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(user.path().join("starters")).unwrap();
+    std::fs::write(
+        user.path().join("starters/mon-crate.json"),
+        r#"{"id":"mon-crate","label":"Mon crate","request":{"framework":"rust","kind":"lib"}}"#,
+    )
+    .unwrap();
+    let with_user = |args: &[&str]| {
+        let o = bin()
+            .env("ALPHARUST_USER_DIR", user.path())
+            .args(args)
+            .output()
+            .unwrap();
+        text(&o)
+    };
+    let (out, _, code) = with_user(&["starters", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let list = v.as_array().unwrap();
+    assert!(list.iter().any(|s| s["id"] == "astro-vide"));
+    assert!(list
+        .iter()
+        .any(|s| s["id"] == "mon-crate" && s["source"] == "personnel"));
+
+    let (out, err, code) = with_user(&["create", "mon-crate", "demo-starter", "--dry-run"]);
+    assert!(code == 0 || code == 1, "{code} {err}");
+    assert!(out.contains("cargo new") && out.contains("--lib"), "{out}");
+
+    let (_, err, code) = with_user(&["create", "inconnu", "demo"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        err.contains("introuvable") && err.contains("mon-crate"),
+        "{err}"
+    );
+}
+
+#[test]
 fn generate_dry_run_json_is_machine_readable() {
     let (out, _, _) = text(&run(&[
         "generate",
@@ -204,11 +274,13 @@ fn generate_dry_run_json_is_machine_readable() {
             .any(|c| c.starts_with("pnpm create astro@5.3.2 demo")),
         "{cmds:?}"
     );
-    assert!(
-        cmds.iter()
-            .any(|c| c == &"pnpm astro add tailwind mdx --yes"),
-        "{cmds:?}"
-    );
+    // sous Windows, astro est lancé avec `node` (le shim .cmd de pnpm est réécrit pendant `astro add`)
+    let add = if cfg!(windows) {
+        "node ./node_modules/astro/bin/astro.mjs add tailwind mdx --yes"
+    } else {
+        "pnpm astro add tailwind mdx --yes"
+    };
+    assert!(cmds.iter().any(|c| c == &add), "{cmds:?}");
     assert!(v["tools"]
         .as_array()
         .unwrap()
@@ -397,6 +469,7 @@ fn doctor_reports_missing_tools_with_hints() {
     let empty = tempfile::tempdir().unwrap();
     let o = bin()
         .env("PATH", empty.path())
+        .env("ALPHARUST_NO_TOOLCHAIN_SCAN", "1")
         .args(["doctor", "--framework", "astro"])
         .output()
         .unwrap();
@@ -487,7 +560,7 @@ fn langs_is_the_single_language_option_and_i18n_a_deprecated_alias() {
         "--dry-run",
     ]));
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("i18n"), "{out}");
+    assert!(out.contains("langues"), "{out}");
     assert!(!err.contains("déprécié"), "{err}");
     let (out2, err, code) = text(&run(&[
         "generate",

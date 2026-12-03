@@ -209,9 +209,9 @@ td.nowrap, th.nowrap { white-space: nowrap; }
 .tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 .phase { margin-bottom: 0.9rem; }
 .phase-title { text-transform: uppercase; font-size: 0.72rem; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; margin-bottom: 0.3rem; }
-.plan-step { display: grid; grid-template-columns: 1.6rem 1fr; gap: 0.5rem; padding: 0.3rem 0; align-items: start; }
+.plan-step { display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); gap: 0.5rem; padding: 0.3rem 0; align-items: start; }
 .plan-step .n { color: var(--muted); font-family: var(--mono); font-size: 0.8rem; padding-top: 0.15rem; text-align: right; }
-.plan-step code { display: block; margin-top: 0.15rem; background: var(--bg-code); border: 1px solid var(--border); padding: 0.25rem 0.5rem; overflow-x: auto; white-space: nowrap; }
+.plan-step code { display: block; margin-top: 0.15rem; background: var(--bg-code); border: 1px solid var(--border); padding: 0.25rem 0.5rem; white-space: pre-wrap; word-break: break-all; }
 .callout { padding: 0.7rem 0.9rem; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-soft); margin-bottom: 0.9rem; }
 .callout.err { border-color: var(--err); background: var(--err-soft); }
 .callout.warn { border-color: var(--warn); background: var(--warn-soft); }
@@ -318,6 +318,9 @@ a.row:hover strong { color: var(--accent); }
 .preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.6rem; }
 .preset { display: flex; flex-direction: column; gap: 0.25rem; text-align: left; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 0.7rem 0.8rem; cursor: pointer; }
 .preset:hover { border-color: var(--accent); background: var(--accent-soft); }
+.preset[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.tabs a.tab-link { border-bottom: 2px solid transparent; color: var(--muted); font-weight: 600; padding: 0.7rem 0.8rem; text-decoration: none; }
+.tabs a.tab-link[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 .preset .desc { color: var(--muted); font-size: 0.8rem; font-weight: 400; }
 .concordia-box { margin-top: 0.6rem; padding: 0.75rem; border: 1px dashed var(--border); border-radius: 8px; display: grid; gap: 0.6rem; }
 .color-row { display: flex; flex-wrap: wrap; gap: 1rem; }

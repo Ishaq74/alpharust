@@ -17,6 +17,7 @@ pub mod rust;
 pub mod site;
 pub mod smtp;
 pub mod theme;
+pub mod toolchain;
 pub mod tools;
 pub mod wagtail;
 
@@ -145,6 +146,12 @@ pub struct Request {
     /// Courrier SMTP (préréglage + surcharges). `None` : Mailpit automatique si le site a des comptes ou un contact.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smtp: Option<smtp::SmtpConfig>,
+    /// Installer automatiquement un outil manquant ou trop ancien quand c'est possible (Node avec nvm, fnm ou Volta).
+    #[serde(default)]
+    pub install_tools: bool,
+    /// Modules du site vitrine (voir [`crate::modules`]). Absent : modules de base (blog, services, contact).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modules: Option<Vec<String>>,
     #[serde(flatten)]
     pub options: Options,
 }
@@ -159,12 +166,33 @@ impl Request {
             install: true,
             verify: true,
             smtp: None,
+            install_tools: false,
+            modules: None,
             options: Options::default_for(framework),
         }
     }
 
     pub fn framework(&self) -> Framework {
         self.options.framework()
+    }
+
+    /// Le projet est un site vitrine (c'est lui qui accueille les modules).
+    pub fn has_site(&self) -> bool {
+        match &self.options {
+            Options::Astro(o) => o.vitrine(),
+            Options::Laravel(o) => o.ui,
+            Options::Wagtail(o) => o.ui,
+            Options::Rust(_) => false,
+        }
+    }
+
+    /// Modules présents dans le site généré (vide hors site vitrine).
+    pub fn active_modules(&self) -> Vec<String> {
+        if self.has_site() {
+            crate::modules::effective(self.modules.as_deref())
+        } else {
+            Vec::new()
+        }
     }
 
     /// Demande complétée par les valeurs par défaut qui garantissent un site identique sur les 6 combinaisons :
@@ -238,6 +266,9 @@ impl Request {
         if let Some(c) = &self.smtp {
             c.validate()?;
         }
+        if let Some(list) = &self.modules {
+            crate::modules::validate(self.framework(), self.has_site(), list)?;
+        }
         match &self.options {
             Options::Astro(o) => o.validate(self.install)?,
             Options::Laravel(o) => o.validate()?,
@@ -269,10 +300,10 @@ impl Phase {
     pub fn label(self) -> &'static str {
         match self {
             Phase::Prepare => "préparation",
-            Phase::Scaffold => "outil officiel",
+            Phase::Scaffold => "création du projet",
             Phase::Install => "installation",
-            Phase::Configure => "configuration",
-            Phase::Layer => "couche AlphaRust",
+            Phase::Configure => "réglages",
+            Phase::Layer => "fichiers AlphaRust",
             Phase::Verify => "vérification",
             Phase::Finish => "finalisation",
         }
@@ -537,6 +568,10 @@ pub enum Event {
         index: usize,
         line: String,
     },
+    /// Message global (avant le plan) : installation automatique d'un outil, par exemple.
+    Note {
+        message: String,
+    },
     StepEnd {
         index: usize,
         id: String,
@@ -631,7 +666,30 @@ pub fn execute(req: &Request, sink: &mut dyn FnMut(Event), cancel: &AtomicBool) 
             return Err(e);
         }
     };
-    let tools = preflight(req);
+    let mut tools = preflight(req);
+    // Outil manquant ou trop ancien : on tente de l'installer (Node via nvm, fnm, Volta) puis on revérifie.
+    if req.install_tools {
+        for spec in toolchain::installable(&tools) {
+            sink(Event::Note {
+                message: format!(
+                    "{} manquant ou trop ancien : installation automatique…",
+                    spec.label
+                ),
+            });
+            let result = toolchain::install(spec, cancel, &mut |l| {
+                sink(Event::Note {
+                    message: l.to_string(),
+                });
+            });
+            sink(Event::Note {
+                message: match result {
+                    Ok(m) => m,
+                    Err(e) => format!("installation automatique impossible : {e:#}"),
+                },
+            });
+        }
+        tools = preflight(req);
+    }
     sink(Event::Preflight {
         tools: tools.clone(),
     });
@@ -647,7 +705,16 @@ pub fn execute(req: &Request, sink: &mut dyn FnMut(Event), cancel: &AtomicBool) 
         steps: plan.infos(),
     });
 
-    let mut state = internal::State::new(req, &plan);
+    let mut state = match internal::State::new(req, &plan) {
+        Ok(s) => s,
+        Err(e) => {
+            sink(Event::Failed {
+                message: format!("{e:#}"),
+                step: Some("prepare".into()),
+            });
+            return Err(e);
+        }
+    };
     let total = plan.steps.len();
     let mut results: Vec<StepResult> = Vec::new();
     for (index, step) in plan.steps.iter().enumerate() {
@@ -838,6 +905,7 @@ mod tests {
             required: true,
             found: false,
             path: None,
+            via: None,
             version: None,
             min: Some("8.3.0".into()),
             ok: false,

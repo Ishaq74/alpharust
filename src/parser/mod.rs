@@ -2,4 +2,4 @@
 pub mod cache;
 pub mod rule;
 
-pub use rule::{Examples, LoadReport, Rule, SEVERITIES};
+pub use rule::{Examples, LoadReport, Rule, Scope, SEVERITIES};

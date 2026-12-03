@@ -147,6 +147,7 @@ fn astro_pipeline_runs_official_tool_then_layers_templates_then_verifies() {
             "create",
             "tsconfig",
             "allow-scripts",
+            "install",
             "integrations",
             "typecheck-deps",
             "scripts",
@@ -170,20 +171,21 @@ fn astro_pipeline_runs_official_tool_then_layers_templates_then_verifies() {
     let lines: Vec<&str> = npm.lines().collect();
     assert!(
         lines[0].starts_with(
-            "npm create astro@5.3.2 vitrine -- --template minimal --install --no-git --no-ai --yes"
+            "npm create astro@5.3.2 vitrine -- --template minimal --no-install --no-git --no-ai --yes"
         ),
         "{lines:?}"
     );
+    assert_eq!(lines[1], "npm install", "{lines:?}");
     assert!(
-        lines[1].contains("exec -- astro add tailwind mdx sitemap --yes"),
+        lines[2].contains("exec -- astro add tailwind mdx sitemap --yes"),
         "{lines:?}"
     );
     assert!(
-        lines[2].contains("install -D @astrojs/check typescript@^6"),
+        lines[3].contains("install -D @astrojs/check typescript@^6"),
         "{lines:?}"
     );
-    assert_eq!(lines[3], "npm run check");
-    assert_eq!(lines[4], "npm run build");
+    assert_eq!(lines[4], "npm run check");
+    assert_eq!(lines[5], "npm run build");
 
     // 3. correctifs appliqués sur les fichiers officiels (pas de réécriture à la main)
     assert_eq!(
@@ -276,10 +278,13 @@ fn missing_toolchain_fails_early_with_install_hints() {
     let _g = lock();
     let empty = tempfile::tempdir().unwrap();
     std::env::set_var("PATH", empty.path());
+    // PATH vide = outil absent, même si nvm/Laragon… en installent une version sur la machine
+    std::env::set_var("ALPHARUST_NO_TOOLCHAIN_SCAN", "1");
     let out = tempfile::tempdir().unwrap();
     let req = astro_request(out.path(), "nope", |_| {});
     let (result, events) = run(&req);
     let tools = scaffold::preflight(&req);
+    std::env::remove_var("ALPHARUST_NO_TOOLCHAIN_SCAN");
     set_path(None);
     let err = format!("{:#}", result.unwrap_err());
     assert!(

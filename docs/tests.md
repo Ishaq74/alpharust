@@ -101,6 +101,25 @@ Les projets générés exécutent eux-mêmes leurs tests `vitest` (base, authent
   mobile, envoi du contact) et `montage.py` (planche 3 × 2 d'une page). Serveurs attendus : 4401 Astro Starwind,
   4402 Astro CSS, 4403 Laravel CSS, 4404 Wagtail CSS, 4405 Laravel Starwind, 4406 Wagtail Starwind.
 
+### Contrôles de l'audit de décembre 2026 (ADR 0020)
+
+* **Processus** : `scaffold::exec::tests::timeout_kills_grandchildren_and_does_not_hang` (annulation et délai tuent tout
+  l'arbre : un petit-enfant qui garde les tubes ouverts ne bloque plus), `overlong_output_without_newline_is_split`.
+* **Lint, angles morts** : `engine::runner::tests` (`oversized_files_are_reported_not_hidden`,
+  `utf16_and_latin1_files_are_scanned`, `ambiguous_dirs_are_skipped_only_at_the_root`, `gitignore_is_respected_unless_disabled`,
+  `inline_suppression_needs_a_name_for_error_rules`, `suppressed_violations_are_reported`, `apply_typos_are_reported`,
+  `code_scope_ignores_comments_but_not_strings`), `engine::code_view`, `engine::text`.
+* **GUI** : `gui::jobs::tests` (un seul job actif, concurrence, identifiants, plafond du journal), `tests/gui.rs`
+  (`access_token_is_required_…`, `opening_url_sets_a_strict_cookie_then_redirects`), `gui::export::tests` (`.env*`,
+  clés, bases, liens symboliques).
+* **SMTP, noms, racine** : `every_value_written_to_env_is_validated`, `names_are_validated` (noms réservés de Windows),
+  `a_lone_rules_directory_is_not_an_alpharust_root`.
+* **SARIF** : chemins relatifs, `uriBaseId`, `partialFingerprints`, descriptions de règle (`sarif::tests`,
+  `sarif_is_valid_for_real_findings`).
+* **Version** : `tests/release.rs` (Cargo.toml = première section du CHANGELOG = tag des README = tag poussé).
+* **Dogfooding** : `repository_passes_its_own_lint` analyse tout le dépôt, `templates/` et `tests/` compris (exceptions
+  justifiées dans `.alpharust.toml`) ; la CI téléverse le SARIF dans l'onglet Code scanning.
+
 ### Contrôles de la v0.3.0 (ADR 0018)
 
 * **Référencement** : `site_parity.py` compare aussi canonical, alternates `hreflang`, `meta robots`, Open Graph et types

@@ -58,6 +58,13 @@ enum Commands {
             help = "Sévérité minimale qui fait échouer la commande (défaut: error)"
         )]
         fail_on: Option<Severity>,
+        #[arg(long, help = "Analyser aussi les fichiers écartés par les .gitignore")]
+        no_gitignore: bool,
+        #[arg(
+            long,
+            help = "Lister (sur stderr) les violations masquées par `alpharust-ignore`"
+        )]
+        report_ignores: bool,
     },
     /// Lister les règles, les profils ou les checkers
     List {
@@ -113,6 +120,36 @@ enum Commands {
         #[arg(long, help = "Sortie JSON")]
         json: bool,
     },
+    /// Lister les modules d'un site (blog, boutique, cours…) et leur disponibilité par framework
+    Modules {
+        #[arg(long, help = "Sortie JSON")]
+        json: bool,
+    },
+    /// Lister les starters : projets types fournis, du dépôt (`starters/`) et personnels
+    Starters {
+        #[arg(long, help = "Sortie JSON")]
+        json: bool,
+    },
+    /// Créer un projet depuis un starter (voir `alpharust starters`)
+    Create {
+        /// Identifiant du starter
+        starter: String,
+        /// Nom du projet (créé dans sites/<nom>)
+        name: String,
+        #[arg(long, help = "Remplacer un projet généré par AlphaRust")]
+        force: bool,
+        #[arg(
+            long,
+            help = "Installer Node.js (nvm, fnm, Volta) s'il manque ou est trop ancien"
+        )]
+        install_tools: bool,
+        #[arg(long, help = "Afficher le plan sans rien exécuter")]
+        dry_run: bool,
+        #[arg(long, help = "Événements en JSON (une ligne par événement)")]
+        json: bool,
+        #[arg(short, long, help = "Afficher toutes les lignes de journal")]
+        verbose: bool,
+    },
     /// Initialiser un projet Rust (alias de `generate rust`)
     Init {
         name: String,
@@ -123,6 +160,11 @@ enum Commands {
     Doctor {
         #[arg(value_enum, short, long)]
         framework: Option<GeneratorKind>,
+        #[arg(
+            long,
+            help = "Installer un outil manquant ou trop ancien quand c'est possible (Node.js avec nvm, fnm ou Volta)"
+        )]
+        install: bool,
     },
     /// Générer un README
     Readme { name: String },
@@ -199,8 +241,20 @@ struct GenOpts {
     no_verify: bool,
     #[arg(long, help = "Pas de dépôt Git")]
     no_git: bool,
+    #[arg(
+        long,
+        help = "Installer automatiquement un outil manquant ou trop ancien quand c'est possible (Node.js avec nvm, fnm ou Volta)"
+    )]
+    install_tools: bool,
     #[arg(long, help = "Afficher le plan exact (commandes) sans rien exécuter")]
     dry_run: bool,
+    #[arg(
+        long,
+        value_name = "ID,ID|none",
+        value_delimiter = ',',
+        help = "[site vitrine] modules à inclure (voir `alpharust modules`) ; `none` = aucun. Défaut : blog, services, contact"
+    )]
+    module: Option<Vec<String>>,
     #[arg(long, help = "Événements en JSON (une ligne par événement) sur stdout")]
     json: bool,
     #[arg(short, long, help = "Afficher toutes les lignes de journal")]
@@ -561,6 +615,13 @@ fn request_from(framework: Framework, name: &str, o: &GenOpts) -> Result<Request
     req.install = !o.no_install;
     req.verify = !o.no_verify;
     req.git = !o.no_git;
+    req.install_tools = o.install_tools;
+    req.modules = o.module.as_ref().map(|l| {
+        l.iter()
+            .filter(|m| m.as_str() != "none")
+            .cloned()
+            .collect::<Vec<_>>()
+    });
     req.smtp = smtp_from(o)?;
     req.options = match framework {
         Framework::Astro => {
@@ -589,7 +650,7 @@ fn request_from(framework: Framework, name: &str, o: &GenOpts) -> Result<Request
             a.integrations = o.integrations.clone();
             a.site = o.site.clone();
             a.typecheck = !o.no_typecheck;
-            if let Some(v) = parse_opt("--ui", &o.ui, UiKit::parse, "none, starwind, concordia")? {
+            if let Some(v) = parse_opt("--ui", &o.ui, UiKit::parse, "none, starwind, css")? {
                 a.ui = v;
             }
             if let Some(v) = parse_opt(
@@ -730,7 +791,7 @@ fn run_scaffold(req: &Request, dry_run: bool, json: bool, verbose: bool) -> Resu
         }
         return Ok(if ok { 0 } else { 1 });
     }
-    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancel = cancel_on_ctrl_c();
     // le projet n'est "partiel" que si une étape après le contrôle de la destination a démarré
     let touched = std::cell::Cell::new(false);
     let result = if json {
@@ -790,15 +851,26 @@ fn run_scaffold(req: &Request, dry_run: bool, json: bool, verbose: bool) -> Resu
     }
 }
 
-fn doctor(framework: Option<Framework>) -> i32 {
+fn doctor(framework: Option<Framework>, install: bool) -> i32 {
     let frameworks: Vec<Framework> = framework
         .map(|f| vec![f])
         .unwrap_or_else(|| Framework::ALL.to_vec());
     let printer = progress::Printer::new(false);
+    let cancel = cancel_on_ctrl_c();
     let mut all_ok = true;
     for f in frameworks {
         let req = Request::new(f, "doctor");
-        let tools = scaffold::preflight(&req);
+        let mut tools = scaffold::preflight(&req);
+        if install {
+            for spec in scaffold::toolchain::installable(&tools) {
+                emit(&format!("{} : installation automatique…\n", spec.label));
+                match scaffold::toolchain::install(spec, &cancel, &mut |l| eprintln!("  {l}")) {
+                    Ok(m) => emit(&format!("{m}\n")),
+                    Err(e) => emit(&format!("installation impossible : {e:#}\n")),
+                }
+            }
+            tools = scaffold::preflight(&req);
+        }
         let ready = scaffold::preflight_check(&tools).is_ok();
         all_ok &= ready;
         emit(&format!(
@@ -822,6 +894,25 @@ fn doctor(framework: Option<Framework>) -> i32 {
 enum CacheAction {
     Status,
     Clear,
+}
+
+/// Drapeau d'annulation levé par Ctrl+C. Les commandes lancées par `exec` vivent dans leur propre groupe de processus
+/// (pour pouvoir tuer tout l'arbre) : le terminal ne leur envoie plus le signal, c'est donc à nous de les arrêter.
+/// Un second Ctrl+C force la sortie.
+fn cancel_on_ctrl_c() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            flag.store(true, Ordering::Relaxed);
+            eprintln!("\nInterruption : arrêt des commandes en cours (Ctrl+C encore pour forcer)…");
+            if tokio::signal::ctrl_c().await.is_ok() {
+                std::process::exit(130);
+            }
+        }
+    });
+    cancel
 }
 
 /// Écrit sur stdout ; un tube fermé (`| head`) termine proprement.
@@ -850,8 +941,10 @@ pub async fn run() -> Result<i32> {
             sarif: as_sarif,
             json,
             fail_on,
+            no_gitignore,
+            report_ignores,
         } => {
-            let report = engine::lint(&path, profile.as_deref())?;
+            let report = engine::lint_with(&path, profile.as_deref(), no_gitignore)?;
             if as_sarif {
                 emit(&format!("{}\n", sarif::to_sarif(&report.violations)));
             } else if json {
@@ -871,6 +964,33 @@ pub async fn run() -> Result<i32> {
                         .map(|p| format!(", profil {p}"))
                         .unwrap_or_default()
                 );
+            }
+            // Angles morts : jamais silencieux (stderr, pour ne pas polluer les sorties JSON et SARIF)
+            if !report.skipped.is_empty() {
+                eprintln!(
+                    "attention : {} fichier(s) NON analysé(s) :",
+                    report.skipped.len()
+                );
+                for s in report.skipped.iter().take(10) {
+                    eprintln!("  {} ({})", s.file, s.reason);
+                }
+                if report.skipped.len() > 10 {
+                    eprintln!("  … et {} autre(s)", report.skipped.len() - 10);
+                }
+            }
+            if !report.suppressed.is_empty() {
+                eprintln!(
+                    "{} violation(s) masquée(s) par `alpharust-ignore` (--report-ignores pour le détail)",
+                    report.suppressed.len()
+                );
+            }
+            if report_ignores {
+                for v in &report.suppressed {
+                    eprintln!(
+                        "  ignorée : {}:{} [{}] {}",
+                        v.file, v.line, v.rule_id, v.message
+                    );
+                }
             }
             Ok(report.exit_code(fail_on.map(Severity::as_str)))
         }
@@ -962,7 +1082,37 @@ pub async fn run() -> Result<i32> {
             run_project_task(&root, &project, &task, json, verbose)
         }
         Commands::Presets { json } => Ok(presets_command(json)),
-        Commands::Doctor { framework } => Ok(doctor(framework.map(GeneratorKind::framework))),
+        Commands::Starters { json } => Ok(starters_command(json)),
+        Commands::Modules { json } => Ok(modules_command(json)),
+        Commands::Create {
+            starter,
+            name,
+            force,
+            install_tools,
+            dry_run,
+            json,
+            verbose,
+        } => {
+            let (user, root) = (crate::paths::user_dir(), crate::paths::root());
+            let Some(s) = crate::library::find_starter(&user, &root, &starter) else {
+                let ids: Vec<String> = crate::library::list_starters(&user, &root)
+                    .into_iter()
+                    .map(|s| s.id)
+                    .collect();
+                bail!(
+                    "starter `{starter}` introuvable (disponibles : {})",
+                    ids.join(", ")
+                );
+            };
+            let mut req = s.to_request(&name)?;
+            req.force = force;
+            req.install_tools |= install_tools;
+            req.validate()?;
+            run_scaffold(&req, dry_run, json, verbose)
+        }
+        Commands::Doctor { framework, install } => {
+            Ok(doctor(framework.map(GeneratorKind::framework), install))
+        }
         Commands::Readme { name } => {
             crate::generators::validate_name(&name)?;
             emit(&readme::generate(&name));
@@ -1098,7 +1248,7 @@ fn run_project_task(
         )
     })?;
     let p = scaffold::projects::resolve(root, project)?;
-    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancel = cancel_on_ctrl_c();
     let result = if json {
         scaffold::projects::run(
             &p,
@@ -1129,6 +1279,79 @@ fn run_project_task(
         // l'échec a déjà été affiché (événement `Failed`)
         Err(_) => Ok(1),
     }
+}
+
+fn modules_command(json: bool) -> i32 {
+    if json {
+        emit(&format!(
+            "{}\n",
+            serde_json::to_string_pretty(&crate::modules::describe()).unwrap_or_default()
+        ));
+        return 0;
+    }
+    use crate::modules::Support;
+    let mark = |s: Support| match s {
+        Support::Ready => "✔ prêt".to_string(),
+        Support::Planned(src) => format!("… prévu (source : {src})"),
+        Support::No => "—".to_string(),
+    };
+    let mut out = String::from(
+        "Modules d'un site vitrine (alpharust generate <astro|laravel|wagtail> <nom> --ui css --module blog,faq)\n\n",
+    );
+    for m in crate::modules::MODULES {
+        out.push_str(&format!(
+            "  {:<14} {}{}\n",
+            m.id,
+            m.label,
+            if m.core {
+                "  (présent par défaut)"
+            } else {
+                ""
+            }
+        ));
+        out.push_str(&format!("                 {}\n", m.description));
+        for (label, s) in [
+            ("Astro", m.astro),
+            ("Laravel", m.laravel),
+            ("Wagtail", m.wagtail),
+        ] {
+            out.push_str(&format!("                 {label:<8} {}\n", mark(s)));
+        }
+        out.push('\n');
+    }
+    out.push_str("`--module none` retire tous les modules ; sans `--module`, blog, services et contact sont inclus.\n");
+    emit(&out);
+    0
+}
+
+fn starters_command(json: bool) -> i32 {
+    let list = crate::library::list_starters(&crate::paths::user_dir(), &crate::paths::root());
+    if json {
+        let v: Vec<_> = list.iter().map(crate::library::Starter::summary).collect();
+        emit(&format!(
+            "{}\n",
+            serde_json::to_string_pretty(&v).unwrap_or_default()
+        ));
+        return 0;
+    }
+    let mut out = String::from("Starters (alpharust create <id> <nom>)\n\n");
+    for s in &list {
+        out.push_str(&format!(
+            "  {:<24} {} [{}]\n",
+            s.id,
+            s.label,
+            s.framework().map_or("?", Framework::id)
+        ));
+        if !s.description.is_empty() {
+            out.push_str(&format!("  {:<24} {}\n", "", s.description));
+        }
+        out.push_str(&format!("  {:<24} origine : {}\n\n", "", s.source));
+    }
+    out.push_str(
+        "Créez les vôtres dans la GUI (Générer un projet › Enregistrer comme starter) ou en déposant un .json dans starters/.\n",
+    );
+    emit(&out);
+    0
 }
 
 fn presets_command(json: bool) -> i32 {

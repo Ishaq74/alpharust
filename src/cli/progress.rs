@@ -80,6 +80,9 @@ impl Printer {
                 self.out(&format!("{}\n", self.paint("1", "Outils détectés")));
                 self.out(&self.tools(tools));
             }
+            Event::Note { message } => {
+                self.out(&format!("{}\n", self.paint("2", message)));
+            }
             Event::Plan { target, steps } => {
                 self.out(&format!(
                     "\n{} {} ({} étapes)\n",
@@ -179,6 +182,10 @@ pub fn tool_line(t: &ToolStatus, color: bool) -> String {
         mark.to_string()
     };
     let ver = t.version.clone().unwrap_or_else(|| "—".into());
+    let ver = match &t.via {
+        Some(via) => format!("{ver} (via {via})"),
+        None => ver,
+    };
     let min = t
         .min
         .as_ref()
@@ -209,6 +216,7 @@ mod tests {
             required,
             found: ok,
             path: None,
+            via: None,
             version: ok.then(|| "8.5.8".into()),
             min: Some("8.3.0".into()),
             ok,

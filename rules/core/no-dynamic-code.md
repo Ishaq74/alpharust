@@ -2,6 +2,7 @@
 name: no-dynamic-code
 apply: "*"
 severity: error
+scope: code
 pattern: "\\bcreate_function\\s*\\(|\\bpreg_replace\\s*\\(\\s*['\\\"][^'\\\"]*/[a-z]*e[a-z]*['\\\"]"
 examples:
   bad:

@@ -8,6 +8,17 @@ use walkdir::WalkDir;
 /// Sévérités acceptées dans le frontmatter.
 pub const SEVERITIES: [&str; 3] = ["error", "warning", "info"];
 
+/// Portion du fichier que le motif regex d'une règle regarde.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    /// Tout le texte (défaut) : convient aux secrets, aux marqueurs de tâches ou à la documentation.
+    #[default]
+    Any,
+    /// Le code seul : commentaires retirés, chaînes conservées (pour les langages dont la syntaxe est connue).
+    Code,
+}
+
 /// Exemples auto-testés d'une règle (`alpharust check-rules`).
 ///
 /// Le caractère `¦` est supprimé avant le test : il permet d'écrire des exemples
@@ -40,6 +51,8 @@ struct RuleMeta {
     #[serde(default)]
     message: Option<String>,
     #[serde(default)]
+    scope: Scope,
+    #[serde(default)]
     examples: Examples,
 }
 
@@ -58,6 +71,8 @@ pub struct Rule {
     pub args: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     pub message: Option<String>,
+    #[serde(default)]
+    pub scope: Scope,
     #[serde(default)]
     pub examples: Examples,
     #[serde(default)]
@@ -87,9 +102,41 @@ impl Rule {
         Ok(report.rules)
     }
 
-    /// Charge `rules/` (racine résolue par [`crate::paths`]).
+    /// Charge `rules/` (racine résolue par [`crate::paths`]) puis les règles personnelles de l'utilisateur
+    /// (`<dossier personnel>/rules`, ids préfixés `user/`).
     pub fn load_report(use_cache: bool) -> Result<LoadReport> {
-        Self::load_dir(&crate::paths::rules_dir(), use_cache)
+        let mut report = Self::load_dir(&crate::paths::rules_dir(), use_cache)?;
+        Self::load_user_into(&mut report);
+        Ok(report)
+    }
+
+    /// Dossier des règles personnelles.
+    pub fn user_dir() -> PathBuf {
+        crate::paths::user_dir().join("rules")
+    }
+
+    fn load_user_into(report: &mut LoadReport) {
+        let root = Self::user_dir();
+        if !root.is_dir() {
+            return;
+        }
+        for entry in WalkDir::new(&root)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_map(std::result::Result::ok)
+        {
+            let path = entry.path();
+            if !entry.file_type().is_file() || !is_rule_file(path) {
+                continue;
+            }
+            match Self::from_file_in(&root, path) {
+                Ok(mut rule) => {
+                    rule.id = format!("user/{}", rule.id);
+                    report.rules.push(rule);
+                }
+                Err(e) => report.errors.push((path.to_path_buf(), format!("{e:#}"))),
+            }
+        }
     }
 
     pub fn load_dir(root: &Path, use_cache: bool) -> Result<LoadReport> {
@@ -163,6 +210,7 @@ impl Rule {
             checker: meta.checker,
             args: meta.args,
             message: meta.message,
+            scope: meta.scope,
             examples: meta.examples,
             description: body.trim().to_string(),
             path: path.to_path_buf(),
@@ -206,6 +254,9 @@ impl Rule {
             if self.pattern.is_some() {
                 problems.push("`pattern` et `checker` sont exclusifs".to_string());
             }
+        }
+        if self.scope == Scope::Code && self.pattern.is_none() {
+            problems.push("`scope: code` n'a de sens que pour une règle à `pattern`".to_string());
         }
         problems
     }

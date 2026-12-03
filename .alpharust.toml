@@ -1,18 +1,23 @@
 # Configuration AlphaRust du dépôt lui-même (« dogfooding » : `alpharust lint` doit passer).
-# Les règles, fixtures et templates contiennent volontairement des exemples de violations.
+# Tout le dépôt est analysé, y compris `templates/` (le code que les projets générés reçoivent) et `tests/` :
+# seules des exceptions précises, justifiées une à une, sont exclues.
 profile = "strict"
 exclude = [
-  "todos/**",
   "Cargo.lock",
+  # exemples volontairement mauvais des règles : chacun est exécuté et vérifié par `alpharust check-rules`
   "rules/**",
-  "tests/**",
-  "templates/**",
+  # fixtures qui doivent déclencher des violations (tests d'intégration du moteur)
+  "tests/fixtures/**",
+  # modèles .env et CI : identifiants de développement local (utilisateur de base de données jetable)
+  "templates/layers/platform/dot-env.example.tpl",
+  "templates/layers/platform/dot-github/workflows/ci.yml.tpl",
   # sources des atomes CSS pur (texte de templates : SVG xmlns, URL d'embed vidéo d'atomic)
   "tools/dsgen/ext_astro*.py",
   # gabarits Blade/Django générés (mêmes SVG et URL d'embed) et liens vers la doc officielle de Blade et Django
   "tools/dsgen/ext_server.py",
   # écrivains du site vitrine : textes de gabarits (schema.org du JSON-LD, espaces de noms XML du sitemap)
   "tools/dsgen/vitrine/write_*.py",
+  # projets générés (non versionnés) et captures
   "sites/**",
   "docs/screenshots/**",
 ]

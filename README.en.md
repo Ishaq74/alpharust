@@ -25,7 +25,7 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Ishaq74/alpharust/relea
 # Windows (PowerShell)
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/Ishaq74/alpharust/releases/latest/download/alpharust-installer.ps1 | iex"
 # with Rust 1.89+
-cargo install --locked --git https://github.com/Ishaq74/alpharust --tag v0.3.0
+cargo install --locked --git https://github.com/Ishaq74/alpharust --tag v0.4.0
 # from source
 git clone https://github.com/Ishaq74/alpharust.git && cd alpharust && cargo build --release
 ```
@@ -41,13 +41,25 @@ alpharust generate astro   site --ui starwind --db sqlite --auth --langs fr,en,e
 alpharust generate laravel site --ui css --auth --db mysql
 alpharust generate wagtail site --ui none --auth --langs fr,ar --db postgres
 alpharust new                                              # interactive wizard
-alpharust gui                                              # http://127.0.0.1:3000
+alpharust gui                                              # prints http://127.0.0.1:3000/?token=… (open the full URL)
 ```
 
 Common `generate` options: `-p/--path`, `--force` (only replaces an AlphaRust project), `--no-install`, `--no-verify`,
 `--no-git`, `--dry-run` (exact plan, nothing written), `--json` (one event per line). Languages use a single option,
 `--langs` (French is the default, unprefixed language; `--i18n` is a deprecated alias). Official tool versions are
-pinned in `src/scaffold/pins.rs`.
+pinned in `src/scaffold/pins.rs` (exact versions for the tools that are run, bounded major series for the
+dependencies of the generated project).
+
+## Lint behaviour worth knowing
+
+* **No silent blind spots**: files over 2 MB or unreadable are reported on stderr; UTF-16 and Latin-1 files are read
+  (only real binaries are skipped).
+* `// alpharust-ignore` without a rule name only hides non-`error` rules; an `error` rule (secrets, injections…) must
+  be named. `lint --report-ignores` lists everything that was hidden.
+* Files excluded by `.gitignore` are skipped (`--no-gitignore` or `respect_gitignore = false` to scan them).
+* Regex rules can use `scope: code` to ignore comments (see `docs/rule-format.md`).
+* The `gui` access token protects the local server: the URL printed at startup carries it, and `ALPHARUST_GUI_TOKEN`
+  can set it for scripts.
 
 ## Production
 
@@ -65,7 +77,10 @@ pinned in `src/scaffold/pins.rs`.
   and a Mailpit e2e job (sign-up → verification email → link) on Astro, Laravel and Wagtail.
 * Nightly: the 6 combinations × 4 languages with `--auth`: structure/SEO/pixel parity, account flows (Mailpit) and
   axe-core (WCAG 2.1 AA, light and dark), screenshots uploaded as artifacts.
-* Releases: cargo-dist builds binaries and shell/PowerShell installers for every `v*` tag.
+* Releases: cargo-dist builds binaries and shell/PowerShell installers for every `v*` tag, with build-provenance
+  attestations (`gh attestation verify <file> --repo Ishaq74/alpharust`).
+* Supply chain: third-party GitHub Actions are pinned by SHA, CI uses `--locked`, Dependabot covers Cargo, Actions and
+  the Python tooling, and the SARIF report is uploaded to GitHub code scanning.
 
-Architecture decisions are in [`adr/`](adr/README.md) (latest: [0019](adr/0019-universal-smtp-db-design-export.md)).
+Architecture decisions are in [`adr/`](adr/README.md) (latest: [0020](adr/0020-audit-2026-12-hardening.md)).
 License: see [LICENSE](LICENSE).

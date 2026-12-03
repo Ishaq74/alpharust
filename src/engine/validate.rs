@@ -2,8 +2,9 @@
 //! checkers connus, exemples (`examples.bad` / `examples.good`) cohérents avec le comportement réel,
 //! motifs de profils non orphelins.
 
+use super::{code_view, runner};
 use crate::checkers::{self, Args, Checker, FileCtx};
-use crate::parser::Rule;
+use crate::parser::{Rule, Scope};
 use crate::profiles::Profile;
 use regex::Regex;
 use std::collections::HashSet;
@@ -31,10 +32,25 @@ fn check_examples(rule: &Rule, report: &mut CheckReport) {
     let file = ex.file.clone().unwrap_or_else(|| "example.txt".to_string());
     if let Some(p) = &rule.pattern {
         let Ok(re) = Regex::new(p) else { return };
+        // `scope: code` : les exemples sont testés sans leurs commentaires, comme sur un vrai fichier
+        let ext = Path::new(&file)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let matches = |text: &str| -> bool {
+            let view = (rule.scope == Scope::Code)
+                .then(|| code_view::code_lines(&ext, text))
+                .flatten();
+            match view {
+                Some(lines) => lines.iter().any(|l| re.is_match(l)),
+                None => text.lines().any(|l| re.is_match(l)),
+            }
+        };
         for bad in &ex.bad {
             report.examples += 1;
             let text = clean(bad);
-            if !text.lines().any(|l| re.is_match(l)) {
+            if !matches(&text) {
                 report.problems.push(format!(
                     "{id}: l'exemple `bad` n'est pas détecté : {text:?}"
                 ));
@@ -43,7 +59,7 @@ fn check_examples(rule: &Rule, report: &mut CheckReport) {
         for good in &ex.good {
             report.examples += 1;
             let text = clean(good);
-            if text.lines().any(|l| re.is_match(l)) {
+            if matches(&text) {
                 report.problems.push(format!(
                     "{id}: l'exemple `good` est détecté à tort : {text:?}"
                 ));
@@ -82,6 +98,13 @@ fn check_examples(rule: &Rule, report: &mut CheckReport) {
     }
 }
 
+/// Problèmes des exemples `bad` / `good` d'une règle (vide = tous cohérents avec le comportement réel).
+pub fn rule_example_problems(rule: &Rule) -> Vec<String> {
+    let mut report = CheckReport::default();
+    check_examples(rule, &mut report);
+    report.problems
+}
+
 pub fn check_all() -> CheckReport {
     let mut report = CheckReport::default();
     let loaded = match Rule::load_report(false) {
@@ -117,6 +140,9 @@ pub fn check_all() -> CheckReport {
             }
         }
         check_examples(rule, &mut report);
+        for p in runner::apply_problems(&rule.apply) {
+            report.problems.push(format!("{}: {p}", rule.id));
+        }
     }
 
     match Profile::list() {

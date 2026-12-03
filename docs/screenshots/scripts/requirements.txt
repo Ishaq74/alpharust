@@ -1,0 +1,4 @@
+# Outils des contrôles de parité, de comptes et d'accessibilité (CI : jobs « mail-e2e » et nocturne).
+# Versions épinglées : Dependabot (pip) propose les mises à jour. axe-core (npm) est épinglé dans nightly.yml.
+playwright==1.65.3
+pillow==13.0.0
