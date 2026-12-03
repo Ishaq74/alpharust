@@ -85,23 +85,23 @@ struct AppState {
 /// Exécute un travail bloquant hors du runtime async ; une tâche interrompue donne une réponse 500, pas un panic.
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, Response> {
+) -> Result<T, Box<Response>> {
     tokio::task::spawn_blocking(f).await.map_err(|e| {
-        error(
+        Box::new(error(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("tâche interrompue : {e}"),
-        )
+        ))
     })
 }
 
 async fn blocking_response(f: impl FnOnce() -> Response + Send + 'static) -> Response {
-    blocking(f).await.unwrap_or_else(|r| r)
+    blocking(f).await.unwrap_or_else(|r| *r)
 }
 
 async fn blocking_json(f: impl FnOnce() -> Value + Send + 'static) -> Response {
     match blocking(f).await {
         Ok(v) => Json(v).into_response(),
-        Err(r) => r,
+        Err(r) => *r,
     }
 }
 
@@ -573,7 +573,7 @@ async fn api_job_zip(State(st): State<AppState>, UrlPath(id): UrlPath<String>) -
             res
         }
         Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
-        Err(r) => r,
+        Err(r) => *r,
     }
 }
 
