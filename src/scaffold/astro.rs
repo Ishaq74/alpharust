@@ -109,7 +109,7 @@ impl PackageManager {
                 vec!["add".into(), "-D".into()]
             }
         };
-        args.extend(pkgs.iter().map(std::string::ToString::to_string));
+        args.extend(pkgs.iter().map(|p| pins::npm_spec(p)));
         Cmd::owned(self.id(), args, Cwd::Project)
     }
 
@@ -118,7 +118,7 @@ impl PackageManager {
             PackageManager::Npm => vec!["install".into()],
             _ => vec!["add".into()],
         };
-        args.extend(pkgs.iter().cloned());
+        args.extend(pkgs.iter().map(|p| pins::npm_spec(p)));
         Cmd::owned(self.id(), args, Cwd::Project)
     }
 

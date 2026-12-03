@@ -277,7 +277,7 @@ pub fn steps(req: &Request, o: &LaravelOptions) -> Vec<Step> {
                 "composer",
                 &[
                     "create-project",
-                    "laravel/laravel",
+                    &format!("laravel/laravel:{}", super::pins::LARAVEL_SERIES),
                     &req.folder(),
                     "--prefer-dist",
                     "--no-interaction",
@@ -560,7 +560,7 @@ mod tests {
         let s = steps_with(|_| {});
         assert_eq!(
             display(&s, "create"),
-            "composer create-project laravel/laravel demo --prefer-dist --no-interaction"
+            "composer create-project laravel/laravel:^13.0 demo --prefer-dist --no-interaction"
         );
         let ids: Vec<&str> = s.iter().map(|s| s.id).collect();
         assert_eq!(

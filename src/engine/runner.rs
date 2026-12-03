@@ -1,30 +1,30 @@
+use super::{code_view, text};
 use crate::checkers::{self, Args, Checker, FileCtx, ProjectCtx};
 use crate::glob::glob_match;
-use crate::parser::Rule;
+use crate::parser::{Rule, Scope};
+use rayon::prelude::*;
 use regex::Regex;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::path::Path;
-use walkdir::WalkDir;
+use std::path::{Path, PathBuf};
 
-/// Dossiers jamais analysés.
-const SKIP_DIRS: [&str; 14] = [
+/// Dossiers jamais analysés, à n'importe quelle profondeur (dépendances, caches, sorties d'outils).
+const SKIP_ANYWHERE: [&str; 9] = [
     "target",
     ".git",
     "node_modules",
     ".alpharust-cache",
     ".venv",
     "__pycache__",
-    "vendor",
-    "dist",
     ".astro",
     ".next",
     ".pytest_cache",
-    ".cache",
-    "storage",
-    "staticfiles",
 ];
-/// Fichiers plus gros que ça sont ignorés (binaires, bundles…).
+/// Dossiers ignorés seulement à la racine analysée : ailleurs, `storage/` ou `dist/` sont souvent du vrai code
+/// (le `.gitignore` écarte déjà les sorties de build des sous-dossiers).
+const SKIP_AT_ROOT: [&str; 5] = ["vendor", "dist", ".cache", "storage", "staticfiles"];
+/// Fichiers plus gros que ça sont ignorés (bundles…) ; ils sont signalés dans le rapport.
 const MAX_FILE_SIZE: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -37,18 +37,42 @@ pub struct Violation {
     pub rule_id: String,
     pub message: String,
     pub severity: String,
+    /// Empreinte stable (règle + texte de la ligne, espaces normalisés) : insensible aux décalages de lignes.
+    pub fingerprint: String,
 }
 
-#[derive(Debug, Clone, Default)]
+/// Fichier non analysé, et pourquoi (un angle mort à connaître, pas une erreur).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SkippedFile {
+    pub file: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct Options {
     /// Globs (relatifs à la racine analysée) à exclure.
     pub exclude: Vec<String>,
+    /// Ignorer les fichiers écartés par les `.gitignore` du dossier analysé (défaut : oui).
+    pub respect_gitignore: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            exclude: Vec::new(),
+            respect_gitignore: true,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct RunReport {
     pub violations: Vec<Violation>,
+    /// Violations masquées par un commentaire `alpharust-ignore`.
+    pub suppressed: Vec<Violation>,
     pub files_scanned: usize,
+    /// Fichiers trop gros ou illisibles : jamais analysés.
+    pub skipped: Vec<SkippedFile>,
 }
 
 // ---------------------------------------------------------------------------
@@ -56,30 +80,32 @@ pub struct RunReport {
 // ---------------------------------------------------------------------------
 
 /// Alias de langages → extensions.
+const LANGUAGES: &[(&str, &[&str])] = &[
+    ("powershell", &["ps1", "psm1", "psd1"]),
+    ("php", &["php", "phtml"]),
+    ("python", &["py"]),
+    ("rust", &["rs"]),
+    ("javascript", &["js", "mjs", "cjs", "jsx", "ts", "tsx"]),
+    ("typescript", &["ts", "tsx"]),
+    ("markdown", &["md", "markdown", "mdx"]),
+    ("html", &["html", "htm"]),
+    ("css", &["css", "scss", "sass", "less"]),
+    ("sql", &["sql"]),
+    ("json", &["json"]),
+    ("yaml", &["yml", "yaml"]),
+    ("shell", &["sh", "bash", "zsh"]),
+];
+
 fn language_extensions(name: &str) -> Option<&'static [&'static str]> {
-    Some(match name {
-        "powershell" => &["ps1", "psm1", "psd1"],
-        "php" => &["php", "phtml"],
-        "python" => &["py"],
-        "rust" => &["rs"],
-        "javascript" => &["js", "mjs", "cjs", "jsx", "ts", "tsx"],
-        "typescript" => &["ts", "tsx"],
-        "markdown" => &["md", "markdown", "mdx"],
-        "html" => &["html", "htm"],
-        "css" => &["css", "scss", "sass", "less"],
-        "sql" => &["sql"],
-        "json" => &["json"],
-        "yaml" => &["yml", "yaml"],
-        "shell" => &["sh", "bash", "zsh"],
-        _ => return None,
-    })
+    LANGUAGES.iter().find(|(n, _)| *n == name).map(|(_, e)| *e)
 }
 
 #[derive(Debug, Clone)]
 enum Selector {
     All,
     Extension(String),
-    Glob(String),
+    /// Glob, et sa version préfixée `**/` (précalculée).
+    Glob(String, String),
     /// Glob ancré à la racine analysée (préfixe `/` dans `apply`).
     Root(String),
     Language(&'static [&'static str]),
@@ -107,7 +133,8 @@ fn parse_apply(apply: &str) -> Vec<Selector> {
             {
                 Selector::Extension(ext.to_string())
             } else if p.contains(['*', '?', '/']) {
-                Selector::Glob(p)
+                let deep = format!("**/{p}");
+                Selector::Glob(p, deep)
             } else if let Some(exts) = language_extensions(&p) {
                 Selector::Language(exts)
             } else if p == "readme" {
@@ -123,6 +150,48 @@ fn parse_apply(apply: &str) -> Vec<Selector> {
         .collect()
 }
 
+/// Distance d'édition (Levenshtein) entre deux mots courts.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != *cb);
+            cur.push((prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// Problèmes probables dans un sélecteur `apply` : un mot nu qui n'est pas un langage est un mot-clé de contexte
+/// (`stripe`, `mysql`…), donc une faute de frappe sur un langage (`pyhton`) ne ferait jamais déclencher la règle.
+pub fn apply_problems(apply: &str) -> Vec<String> {
+    let known = LANGUAGES
+        .iter()
+        .map(|(n, _)| *n)
+        .chain(["readme", "docs"])
+        .filter(|k| k.len() >= 4);
+    let known: Vec<&str> = known.collect();
+    let mut out = Vec::new();
+    for sel in parse_apply(apply) {
+        let Selector::Context(word) = sel else {
+            continue;
+        };
+        let close = known.iter().find(|k| {
+            let d = edit_distance(&word, k);
+            d == 1 || (d == 2 && k.len() >= 6)
+        });
+        if let Some(k) = close {
+            out.push(format!(
+                "`apply` : `{word}` est lu comme un mot-clé de contexte (la règle ne s'appliquerait qu'aux fichiers qui contiennent ce mot) ; faute de frappe pour `{k}` ?"
+            ));
+        }
+    }
+    out
+}
+
 /// Informations calculées une fois par fichier.
 struct FileInfo<'a> {
     lower_rel: String,
@@ -130,6 +199,7 @@ struct FileInfo<'a> {
     ext: String,
     content: &'a str,
     lower_content: std::cell::OnceCell<String>,
+    code: std::cell::OnceCell<Option<Vec<String>>>,
 }
 
 impl<'a> FileInfo<'a> {
@@ -146,6 +216,7 @@ impl<'a> FileInfo<'a> {
             ext,
             content,
             lower_content: std::cell::OnceCell::new(),
+            code: std::cell::OnceCell::new(),
         }
     }
 
@@ -154,14 +225,21 @@ impl<'a> FileInfo<'a> {
             .get_or_init(|| self.content.to_lowercase())
     }
 
+    /// Lignes sans commentaires (`scope: code`), si la syntaxe du fichier est connue.
+    fn code_lines(&self) -> Option<&[String]> {
+        self.code
+            .get_or_init(|| code_view::code_lines(&self.ext, self.content))
+            .as_deref()
+    }
+
     fn selected(&self, sel: &Selector) -> bool {
         match sel {
             Selector::All => true,
             Selector::Extension(e) => &self.ext == e,
-            Selector::Glob(g) => {
+            Selector::Glob(g, deep) => {
                 glob_match(g, &self.lower_rel)
                     || (!g.contains('/') && glob_match(g, &self.basename))
-                    || glob_match(&format!("**/{g}"), &self.lower_rel)
+                    || glob_match(deep, &self.lower_rel)
             }
             Selector::Root(g) => glob_match(g, &self.lower_rel),
             Selector::Language(exts) => exts.contains(&self.ext.as_str()),
@@ -186,6 +264,21 @@ pub struct CompiledRule<'a> {
     regex: Option<Regex>,
     checker: Option<Checker>,
     message: String,
+}
+
+/// Empreinte d'une violation : règle + texte de la ligne (espaces normalisés).
+fn fingerprint(rule_id: &str, text: &str) -> String {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut hasher = Sha256::new();
+    hasher.update(rule_id.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(normalized.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .take(16)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 impl<'a> CompiledRule<'a> {
@@ -221,7 +314,7 @@ impl<'a> CompiledRule<'a> {
         self.selectors.iter().any(|s| info.selected(s))
     }
 
-    fn violation(&self, file: &str, line: usize, message: &str) -> Violation {
+    fn violation(&self, file: &str, line: usize, message: &str, text: &str) -> Violation {
         Violation {
             file: file.to_string(),
             line,
@@ -229,11 +322,13 @@ impl<'a> CompiledRule<'a> {
             rule_id: self.rule.id.clone(),
             message: message.to_string(),
             severity: self.rule.severity.clone(),
+            fingerprint: fingerprint(&self.rule.id, text),
         }
     }
 }
 
-/// `alpharust-ignore` ou `alpharust-ignore: règle1, règle2` sur la ligne ou la précédente.
+/// `alpharust-ignore: règle1, règle2` sur la ligne ou la précédente. Sans liste, le commentaire ne masque que les
+/// règles qui ne sont pas des erreurs : une règle `error` (secrets, injections…) exige d'être nommée.
 fn suppressed(lines: &[&str], line: usize, rule: &Rule) -> bool {
     let check = |text: &str| -> bool {
         let Some(idx) = text.find("alpharust-ignore") else {
@@ -241,14 +336,17 @@ fn suppressed(lines: &[&str], line: usize, rule: &Rule) -> bool {
         };
         let rest = &text[idx + "alpharust-ignore".len()..];
         let Some(list) = rest.strip_prefix(':') else {
-            return true; // sans liste : tout est ignoré
+            return rule.severity != "error";
         };
         let names: Vec<&str> = list
             .split([',', ' '])
             .map(|s| s.trim().trim_end_matches("*/").trim_end_matches("-->"))
             .filter(|s| !s.is_empty())
             .collect();
-        names.is_empty() || names.iter().any(|n| *n == rule.name || *n == rule.id)
+        if names.is_empty() {
+            return rule.severity != "error";
+        }
+        names.iter().any(|n| *n == rule.name || *n == rule.id)
     };
     let here = lines.get(line.wrapping_sub(1)).is_some_and(|l| check(l));
     let prev = line >= 2 && lines.get(line - 2).is_some_and(|l| check(l));
@@ -258,6 +356,102 @@ fn suppressed(lines: &[&str], line: usize, rule: &Rule) -> bool {
 /// Exécute les règles sur `target` (fichier ou dossier) avec les options par défaut.
 pub fn run(rules: &[Rule], target: &Path) -> anyhow::Result<Vec<Violation>> {
     Ok(run_with(rules, target, &Options::default())?.violations)
+}
+
+#[derive(Default)]
+struct FileOutcome {
+    violations: Vec<Violation>,
+    suppressed: Vec<Violation>,
+    scanned: bool,
+    skipped: Option<SkippedFile>,
+}
+
+/// Analyse un fichier : lecture, décodage, application de toutes les règles de fichier.
+fn scan_file(path: &Path, rel: &str, file_rules: &[&CompiledRule]) -> FileOutcome {
+    let mut out = FileOutcome::default();
+    let display = display_path(path);
+    let skip = |reason: String| FileOutcome {
+        skipped: Some(SkippedFile {
+            file: display_path(path),
+            reason,
+        }),
+        ..FileOutcome::default()
+    };
+    match std::fs::metadata(path) {
+        Ok(m) if m.len() > MAX_FILE_SIZE => {
+            return skip(format!(
+                "plus de {} Mo ({} Mo)",
+                MAX_FILE_SIZE / (1024 * 1024),
+                m.len() / (1024 * 1024)
+            ));
+        }
+        Ok(_) => {}
+        Err(e) => return skip(format!("illisible : {e}")),
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) => return skip(format!("illisible : {e}")),
+    };
+    let Some(content) = text::decode(&bytes) else {
+        return out; // binaire : rien à analyser
+    };
+    out.scanned = true;
+    let info = FileInfo::new(rel, &content);
+    let lines: Vec<&str> = content.lines().collect();
+    let mut seen: HashSet<(usize, String)> = HashSet::new();
+
+    let mut emit = |cr: &CompiledRule, line: usize, message: &str, out: &mut FileOutcome| {
+        if !seen.insert((line, cr.rule.name.clone())) {
+            return;
+        }
+        let text = lines.get(line.wrapping_sub(1)).copied().unwrap_or("");
+        let v = cr.violation(&display, line, message, text);
+        if suppressed(&lines, line, cr.rule) {
+            out.suppressed.push(v);
+        } else {
+            out.violations.push(v);
+        }
+    };
+
+    for &cr in file_rules {
+        if !cr.applies_to(&info) {
+            continue;
+        }
+        if let Some(re) = &cr.regex {
+            let code = if cr.rule.scope == Scope::Code {
+                info.code_lines()
+            } else {
+                None
+            };
+            match code {
+                Some(view) => {
+                    for (i, line) in view.iter().enumerate() {
+                        if re.is_match(line) {
+                            emit(cr, i + 1, &cr.message, &mut out);
+                        }
+                    }
+                }
+                None => {
+                    for (i, line) in lines.iter().enumerate() {
+                        if re.is_match(line) {
+                            emit(cr, i + 1, &cr.message, &mut out);
+                        }
+                    }
+                }
+            }
+        } else if let Some(Checker::File(check)) = cr.checker {
+            let ctx = FileCtx {
+                path,
+                content: &content,
+                args: Args(&cr.rule.args),
+            };
+            for f in check(&ctx) {
+                let message = format!("{} — {}", cr.message, f.message);
+                emit(cr, f.line.max(1), &message, &mut out);
+            }
+        }
+    }
+    out
 }
 
 pub fn run_with(rules: &[Rule], target: &Path, opts: &Options) -> anyhow::Result<RunReport> {
@@ -270,21 +464,39 @@ pub fn run_with(rules: &[Rule], target: &Path, opts: &Options) -> anyhow::Result
         .partition(|c| !matches!(c.checker, Some(Checker::Project(_))));
 
     let mut report = RunReport::default();
-    let mut rel_files: Vec<String> = Vec::new();
     let is_dir = target.is_dir();
 
-    let walker = WalkDir::new(target)
-        .sort_by_file_name()
-        .into_iter()
+    let mut walker = ignore::WalkBuilder::new(target);
+    walker
+        .standard_filters(false)
+        .hidden(false)
+        .follow_links(false)
+        .require_git(false)
+        .git_ignore(opts.respect_gitignore)
+        .sort_by_file_name(std::cmp::Ord::cmp)
         .filter_entry(|e| {
-            e.depth() == 0
-                || !(e.file_type().is_dir()
-                    && e.file_name()
-                        .to_str()
-                        .is_some_and(|n| SKIP_DIRS.contains(&n)))
+            if e.depth() == 0 || !e.file_type().is_some_and(|t| t.is_dir()) {
+                return true;
+            }
+            let Some(name) = e.file_name().to_str() else {
+                return true;
+            };
+            !(SKIP_ANYWHERE.contains(&name) || (e.depth() == 1 && SKIP_AT_ROOT.contains(&name)))
         });
-    for entry in walker.filter_map(std::result::Result::ok) {
-        if !entry.file_type().is_file() {
+
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    for entry in walker.build() {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                report.skipped.push(SkippedFile {
+                    file: target.display().to_string(),
+                    reason: format!("parcours interrompu : {e}"),
+                });
+                continue;
+            }
+        };
+        if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;
         }
         let path = entry.path();
@@ -298,62 +510,26 @@ pub fn run_with(rules: &[Rule], target: &Path, opts: &Options) -> anyhow::Result
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join("/");
-        // Les fichiers exclus restent visibles des checkers « projet » (présence de tests, README…).
-        rel_files.push(rel.clone());
-        if opts
-            .exclude
-            .iter()
-            .any(|g| glob_match(g.trim_start_matches("./"), &rel))
-        {
-            continue;
-        }
+        files.push((path.to_path_buf(), rel));
+    }
+    // Les fichiers exclus restent visibles des checkers « projet » (présence de tests, README…).
+    let rel_files: Vec<String> = files.iter().map(|(_, rel)| rel.clone()).collect();
 
-        if entry
-            .metadata()
-            .map(|m| m.len() > MAX_FILE_SIZE)
-            .unwrap_or(true)
-        {
-            continue;
-        }
-        let Ok(content) = std::fs::read_to_string(path) else {
-            continue; // binaire / non UTF-8
-        };
-        report.files_scanned += 1;
-        let info = FileInfo::new(&rel, &content);
-        let lines: Vec<&str> = content.lines().collect();
-        let display = display_path(path);
-        let mut seen: HashSet<(usize, String)> = HashSet::new();
-
-        for cr in &file_rules {
-            if !cr.applies_to(&info) {
-                continue;
-            }
-            let mut push = |line: usize, message: &str, report: &mut RunReport| {
-                if suppressed(&lines, line, cr.rule) || !seen.insert((line, cr.rule.name.clone())) {
-                    return;
-                }
-                report
-                    .violations
-                    .push(cr.violation(&display, line, message));
-            };
-            if let Some(re) = &cr.regex {
-                for (i, line) in lines.iter().enumerate() {
-                    if re.is_match(line) {
-                        push(i + 1, &cr.message, &mut report);
-                    }
-                }
-            } else if let Some(Checker::File(check)) = cr.checker {
-                let ctx = FileCtx {
-                    path,
-                    content: &content,
-                    args: Args(&cr.rule.args),
-                };
-                for f in check(&ctx) {
-                    let message = format!("{} — {}", cr.message, f.message);
-                    push(f.line.max(1), &message, &mut report);
-                }
-            }
-        }
+    let outcomes: Vec<FileOutcome> = files
+        .par_iter()
+        .filter(|(_, rel)| {
+            !opts
+                .exclude
+                .iter()
+                .any(|g| glob_match(g.trim_start_matches("./"), rel))
+        })
+        .map(|(path, rel)| scan_file(path, rel, &file_rules))
+        .collect();
+    for o in outcomes {
+        report.files_scanned += usize::from(o.scanned);
+        report.violations.extend(o.violations);
+        report.suppressed.extend(o.suppressed);
+        report.skipped.extend(o.skipped);
     }
 
     if is_dir && !project_rules.is_empty() {
@@ -367,17 +543,21 @@ pub fn run_with(rules: &[Rule], target: &Path, opts: &Options) -> anyhow::Result
                 };
                 for f in check(&ctx) {
                     let message = format!("{} — {}", cr.message, f.message);
-                    report
-                        .violations
-                        .push(cr.violation(&display, f.line.max(1), &message));
+                    report.violations.push(cr.violation(
+                        &display,
+                        f.line.max(1),
+                        &message,
+                        &message,
+                    ));
                 }
             }
         }
     }
 
-    report
-        .violations
-        .sort_by(|a, b| (&a.file, a.line, &a.rule).cmp(&(&b.file, b.line, &b.rule)));
+    let order =
+        |a: &Violation, b: &Violation| (&a.file, a.line, &a.rule).cmp(&(&b.file, b.line, &b.rule));
+    report.violations.sort_by(order);
+    report.suppressed.sort_by(order);
     Ok(report)
 }
 
@@ -455,6 +635,23 @@ mod tests {
     }
 
     #[test]
+    fn apply_typos_are_reported() {
+        assert_eq!(apply_problems("pyhton").len(), 1);
+        assert_eq!(apply_problems("javscript, php").len(), 1);
+        for ok in [
+            "python",
+            "stripe",
+            "mysql",
+            "psql",
+            "*.rs",
+            "package.json",
+            "docs",
+        ] {
+            assert!(apply_problems(ok).is_empty(), "{ok}");
+        }
+    }
+
+    #[test]
     fn regex_message_comes_from_title_and_line_is_right() {
         let r = rule("name: t\napply: \"*\"\nseverity: warning\npattern: \"foo\"");
         let v = lint_str(&[r], "a.txt", "ok\nfoo bar\n");
@@ -465,16 +662,48 @@ mod tests {
     }
 
     #[test]
-    fn inline_suppression() {
-        let r = rule("name: t\napply: \"*\"\nseverity: error\npattern: \"foo\"");
-        let rules = [r];
-        assert!(lint_str(&rules, "a.txt", "foo // alpharust-ignore").is_empty());
+    fn fingerprint_ignores_line_shifts_and_spacing() {
+        let r = rule("name: t\napply: \"*\"\nseverity: warning\npattern: \"foo\"");
+        let a = lint_str(std::slice::from_ref(&r), "a.txt", "foo   bar\n");
+        let b = lint_str(&[r], "b.txt", "x\ny\n  foo bar\n");
+        assert_eq!(a[0].fingerprint, b[0].fingerprint);
+        assert_eq!(a[0].fingerprint.len(), 32);
+    }
+
+    #[test]
+    fn inline_suppression_needs_a_name_for_error_rules() {
+        let err = rule("name: t\napply: \"*\"\nseverity: error\npattern: \"foo\"");
+        let warn = rule("name: t\napply: \"*\"\nseverity: warning\npattern: \"foo\"");
+        // sans nom : une règle `error` n'est pas masquée, une règle `warning` l'est
+        assert_eq!(
+            lint_str(
+                std::slice::from_ref(&err),
+                "a.txt",
+                "foo // alpharust-ignore"
+            )
+            .len(),
+            1
+        );
+        assert!(lint_str(&[warn], "a.txt", "foo // alpharust-ignore").is_empty());
+        // avec le nom de la règle : masquée, sur la ligne ou la précédente
+        let rules = [err];
+        assert!(lint_str(&rules, "a.txt", "foo // alpharust-ignore: t").is_empty());
         assert!(lint_str(&rules, "a.txt", "# alpharust-ignore: t\nfoo").is_empty());
         assert_eq!(
             lint_str(&rules, "a.txt", "foo // alpharust-ignore: autre-regle").len(),
             1
         );
         assert_eq!(lint_str(&rules, "a.txt", "foo\n\nfoo").len(), 2);
+    }
+
+    #[test]
+    fn suppressed_violations_are_reported() {
+        let r = rule("name: t\napply: \"*\"\nseverity: error\npattern: \"foo\"");
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "foo // alpharust-ignore: t\n").unwrap();
+        let rep = run_with(&[r], dir.path(), &Options::default()).unwrap();
+        assert!(rep.violations.is_empty());
+        assert_eq!(rep.suppressed.len(), 1);
     }
 
     #[test]
@@ -489,6 +718,7 @@ mod tests {
             "vendor/e.txt",
             "dist/f.txt",
             ".astro/g.txt",
+            "storage/h.txt",
         ] {
             let path = dir.path().join(p);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -498,13 +728,50 @@ mod tests {
         assert_eq!(
             all.violations.len(),
             2,
-            "node_modules, target, vendor, dist et .astro sont ignorés"
+            "node_modules, target, vendor, dist, storage et .astro sont ignorés"
         );
         let opts = Options {
             exclude: vec!["lib/**".into()],
+            ..Options::default()
         };
         let some = run_with(&[r], dir.path(), &opts).unwrap();
         assert_eq!(some.violations.len(), 1);
+    }
+
+    #[test]
+    fn ambiguous_dirs_are_skipped_only_at_the_root() {
+        let r = rule("name: t\napply: \"*\"\nseverity: error\npattern: \"foo\"");
+        let dir = tempfile::tempdir().unwrap();
+        for p in ["storage/a.txt", "src/storage/b.txt", "src/dist/c.txt"] {
+            let path = dir.path().join(p);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "foo").unwrap();
+        }
+        let v = run(&[r], dir.path()).unwrap();
+        let files: Vec<&str> = v
+            .iter()
+            .map(|v| v.file.rsplit('/').next().unwrap())
+            .collect();
+        assert_eq!(files, ["c.txt", "b.txt"], "{files:?}");
+    }
+
+    #[test]
+    fn gitignore_is_respected_unless_disabled() {
+        let r = rule("name: t\napply: \"*\"\nseverity: error\npattern: \"foo\"");
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".gitignore"), "ignored.txt\n").unwrap();
+        fs::write(dir.path().join("ignored.txt"), "foo").unwrap();
+        fs::write(dir.path().join("kept.txt"), "foo").unwrap();
+        let default = run_with(std::slice::from_ref(&r), dir.path(), &Options::default()).unwrap();
+        assert_eq!(default.violations.len(), 1);
+        let all = Options {
+            respect_gitignore: false,
+            ..Options::default()
+        };
+        assert_eq!(
+            run_with(&[r], dir.path(), &all).unwrap().violations.len(),
+            2
+        );
     }
 
     #[test]
@@ -535,11 +802,63 @@ mod tests {
     }
 
     #[test]
-    fn binary_files_are_skipped() {
+    fn binary_files_are_skipped_silently() {
         let r = rule("name: t\napply: \"*\"\nseverity: error\npattern: \"foo\"");
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("a.bin"), [0xff, 0xfe, b'f', b'o', b'o']).unwrap();
-        assert!(run(&[r], dir.path()).unwrap().is_empty());
+        fs::write(dir.path().join("a.bin"), [0x00, 0xff, b'f', b'o', b'o']).unwrap();
+        let rep = run_with(&[r], dir.path(), &Options::default()).unwrap();
+        assert!(rep.violations.is_empty() && rep.skipped.is_empty());
+        assert_eq!(rep.files_scanned, 0);
+    }
+
+    #[test]
+    fn utf16_and_latin1_files_are_scanned() {
+        let r = rule("name: t\napply: \"*\"\nseverity: error\npattern: \"secret\"");
+        let dir = tempfile::tempdir().unwrap();
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(
+                "password = secret\r\n"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes),
+            )
+            .collect();
+        fs::write(dir.path().join("a.ps1"), utf16).unwrap();
+        fs::write(dir.path().join("b.txt"), b"caf\xE9 secret").unwrap();
+        let rep = run_with(&[r], dir.path(), &Options::default()).unwrap();
+        assert_eq!(rep.violations.len(), 2, "{:?}", rep.violations);
+        assert_eq!(rep.files_scanned, 2);
+    }
+
+    #[test]
+    fn oversized_files_are_reported_not_hidden() {
+        let r = rule("name: t\napply: \"*\"\nseverity: error\npattern: \"foo\"");
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("big.js"),
+            vec![b'a'; MAX_FILE_SIZE as usize + 1],
+        )
+        .unwrap();
+        let rep = run_with(&[r], dir.path(), &Options::default()).unwrap();
+        assert_eq!(rep.skipped.len(), 1);
+        assert!(rep.skipped[0].file.ends_with("big.js"));
+        assert!(rep.skipped[0].reason.contains("plus de 2 Mo"));
+    }
+
+    #[test]
+    fn code_scope_ignores_comments_but_not_strings() {
+        let r = rule(
+            "name: t\napply: \"*\"\nseverity: error\nscope: code\npattern: \"example\\\\.com\"",
+        );
+        let v = lint_str(
+            std::slice::from_ref(&r),
+            "a.js",
+            "// example.com\nconst u = \"example.com\";\n/* example.com */\n",
+        );
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].line, 2);
+        // extension sans syntaxe connue : tout le texte est regardé
+        assert_eq!(lint_str(&[r], "a.txt", "// example.com").len(), 1);
     }
 
     #[test]

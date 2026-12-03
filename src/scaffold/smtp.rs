@@ -181,15 +181,26 @@ impl SmtpConfig {
             bail!("--smtp custom exige --smtp-host");
         }
         if let Some(h) = &self.host {
-            if h.is_empty()
-                || h.chars()
-                    .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '\\' | '$' | '`' | '\n'))
-            {
+            if h.is_empty() || !env_safe(h) {
                 bail!("--smtp-host invalide");
             }
         }
-        if let Some(email) = self.from_email.as_deref().or(self.notify.as_deref()) {
-            if !email_ok(email) {
+        if let Some(u) = &self.user {
+            if !u.is_empty() && !env_safe(u) {
+                bail!("--smtp-user invalide (ni espace, ni guillemet, ni `$`, `#`, `\\` ou caractère de contrôle)");
+            }
+        }
+        if let Some(n) = &self.from_name {
+            if n.chars().any(char::is_control) {
+                bail!("--smtp-from-name invalide (caractère de contrôle)");
+            }
+        }
+        // l'expéditeur et le destinataire des notifications sont tous deux écrits dans `.env`
+        for email in [self.from_email.as_deref(), self.notify.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            if !email_ok(email) || !env_safe(email) {
                 bail!("adresse d'expédition ou de notification invalide : {email}");
             }
         }
@@ -374,6 +385,13 @@ pub enum EnvKind {
     Django,
 }
 
+/// Valeur sûre dans un fichier `.env` : une seule ligne, sans guillemet, sans substitution (`$`, accent grave).
+fn env_safe(s: &str) -> bool {
+    !s.chars().any(|c| {
+        c.is_whitespace() || c.is_control() || matches!(c, '\'' | '"' | '\\' | '$' | '`' | '#')
+    })
+}
+
 fn email_ok(s: &str) -> bool {
     let s = s.trim();
     if s.len() > 254 || s.contains('\n') || s.contains('\r') {
@@ -482,6 +500,42 @@ mod tests {
         }
         .validate()
         .is_err());
+    }
+
+    #[test]
+    fn every_value_written_to_env_is_validated() {
+        let base = || SmtpConfig {
+            preset: SmtpPreset::Mailpit,
+            from_email: Some("dev@example.test".into()),
+            ..Default::default()
+        };
+        assert!(base().validate().is_ok());
+        // `notify` n'était contrôlé que sans `from_email` : injection de lignes dans `.env`
+        for bad in [
+            "a@b.fr\nAPP_ENV=production",
+            "a@b.fr\r\nX=1",
+            "x y@b.fr",
+            "a@b.fr$(id)",
+        ] {
+            let mut c = base();
+            c.notify = Some(bad.into());
+            assert!(c.validate().is_err(), "notify {bad:?}");
+            let mut c = base();
+            c.from_email = Some(bad.into());
+            assert!(c.validate().is_err(), "from_email {bad:?}");
+        }
+        for bad in ["bob\nAPP_ENV=x", "bob \"x", "a$b", "a#b"] {
+            let mut c = base();
+            c.user = Some(bad.into());
+            assert!(c.validate().is_err(), "user {bad:?}");
+        }
+        let mut c = base();
+        c.from_name = Some("Nom\nX=1".into());
+        assert!(c.validate().is_err());
+        let mut c = base();
+        c.user = Some("apikey@example.org".into());
+        c.notify = Some("contact@example.org".into());
+        assert!(c.validate().is_ok());
     }
 
     #[test]

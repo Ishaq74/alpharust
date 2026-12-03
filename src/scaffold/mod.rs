@@ -647,7 +647,16 @@ pub fn execute(req: &Request, sink: &mut dyn FnMut(Event), cancel: &AtomicBool) 
         steps: plan.infos(),
     });
 
-    let mut state = internal::State::new(req, &plan);
+    let mut state = match internal::State::new(req, &plan) {
+        Ok(s) => s,
+        Err(e) => {
+            sink(Event::Failed {
+                message: format!("{e:#}"),
+                step: Some("prepare".into()),
+            });
+            return Err(e);
+        }
+    };
     let total = plan.steps.len();
     let mut results: Vec<StepResult> = Vec::new();
     for (index, step) in plan.steps.iter().enumerate() {

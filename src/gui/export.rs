@@ -8,7 +8,7 @@ use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-/// Composants de chemin exclus (dépendances et environnements).
+/// Composants de chemin exclus (dépendances, environnements, sorties de build, dépôt Git).
 const SKIP_DIRS: &[&str] = &[
     "node_modules",
     "vendor",
@@ -17,7 +17,22 @@ const SKIP_DIRS: &[&str] = &[
     "__pycache__",
     ".tox",
     "target",
+    ".git",
+    ".tailwind",
+    ".astro",
+    "dist",
+    "staticfiles",
+    ".cache",
 ];
+
+/// Variantes d'environnement sans secret, conservées dans l'archive.
+const ENV_TEMPLATES: &[&str] = &[".env.example", ".env.sample", ".env.dist", ".env.template"];
+
+/// Extensions de clés privées et de coffres.
+const SECRET_EXTENSIONS: &[&str] = &[".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"];
+
+/// Fichiers exportables au plus : au-delà, mieux vaut `git clone` que d'assembler une archive en mémoire.
+const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Le chemin relatif (depuis la racine du projet) doit-il être omis de l'archive ?
 pub fn excluded(rel: &Path) -> bool {
@@ -32,16 +47,32 @@ pub fn excluded(rel: &Path) -> bool {
     let Some(file) = rel.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    if file == ".env"
-        || file == ".env.local"
-        || file.ends_with(".local") && file.starts_with(".env.")
+    let lower = file.to_ascii_lowercase();
+    // tout `.env*` (production, staging, local…) sauf les modèles
+    if lower.starts_with(".env") && !ENV_TEMPLATES.contains(&lower.as_str()) {
+        return true;
+    }
+    if SECRET_EXTENSIONS.iter().any(|e| lower.ends_with(e))
+        || lower.starts_with("id_rsa")
+        || lower.starts_with("id_ed25519")
+        || matches!(lower.as_str(), "auth.json" | ".htpasswd" | ".ds_store")
     {
         return true;
     }
-    if file.ends_with(".db") || file.ends_with(".sqlite") || file.ends_with(".sqlite3") {
-        return true;
-    }
-    false
+    // bases locales (journaux WAL/SHM compris) et messages de contact stockés sans base
+    [
+        ".db",
+        ".sqlite",
+        ".sqlite3",
+        ".db-wal",
+        ".db-shm",
+        ".db-journal",
+        ".sqlite-wal",
+        ".sqlite-shm",
+        ".jsonl",
+    ]
+    .iter()
+    .any(|e| lower.ends_with(e))
 }
 
 /// Écrit une archive ZIP de `root` (préfixe `archive_name/`) dans `out`.
@@ -62,16 +93,24 @@ pub fn write_project_zip(
         .compression_method(CompressionMethod::Stored)
         .unix_permissions(0o755);
     let mut count = 0usize;
+    let mut total = 0u64;
     for entry in WalkDir::new(root).into_iter().filter_entry(|e| {
         let rel = e.path().strip_prefix(root).unwrap_or(e.path());
         e.path() == root || !excluded(rel)
     }) {
         let entry = entry.with_context(|| format!("lecture de {}", root.display()))?;
-        let rel = entry.path().strip_prefix(root).unwrap();
+        let rel = entry
+            .path()
+            .strip_prefix(root)
+            .context("chemin hors du projet")?;
         if rel.as_os_str().is_empty() {
             continue;
         }
         if excluded(rel) {
+            continue;
+        }
+        // jamais de lien symbolique : il pourrait désigner un fichier hors du projet
+        if entry.path_is_symlink() {
             continue;
         }
         let name = zip_name(&prefix, rel);
@@ -79,6 +118,13 @@ pub fn write_project_zip(
             zip.add_directory(&name, dirs)
                 .with_context(|| format!("dossier {name}"))?;
             continue;
+        }
+        total += entry.metadata().map(|m| m.len()).unwrap_or(0);
+        if total > MAX_TOTAL_BYTES {
+            bail!(
+                "projet trop volumineux pour l'export ZIP (plus de {} Mo après filtrage) : utiliser git ou copier le dossier",
+                MAX_TOTAL_BYTES / (1024 * 1024)
+            );
         }
         zip.start_file(&name, files)
             .with_context(|| format!("fichier {name}"))?;
@@ -189,5 +235,47 @@ mod tests {
         assert!(excluded(Path::new("app.db")));
         assert!(!excluded(Path::new(".env.example")));
         assert!(!excluded(Path::new("src/lib.rs")));
+    }
+
+    #[test]
+    fn every_env_variant_and_private_key_is_excluded() {
+        for p in [
+            ".env.production",
+            ".env.staging",
+            ".env.development.local",
+            ".ENV",
+            "certs/server.pem",
+            "deploy/id_rsa",
+            "keys/app.key",
+            "auth.json",
+            "data/app.db-wal",
+            "data/app.db-shm",
+            "data/contact-messages.jsonl",
+            ".git/config",
+            ".tailwind/tailwindcss",
+        ] {
+            assert!(excluded(Path::new(p)), "{p}");
+        }
+        for p in [".env.sample", ".env.dist", "docs/keys.md", "src/monkey.ts"] {
+            assert!(!excluded(Path::new(p)), "{p}");
+        }
+    }
+
+    #[test]
+    fn symlinks_are_never_followed() {
+        #[cfg(unix)]
+        {
+            let dir = tempdir().unwrap();
+            let outside = tempdir().unwrap();
+            fs::write(outside.path().join("secret.txt"), "top secret").unwrap();
+            fs::write(dir.path().join("ok.txt"), "ok").unwrap();
+            std::os::unix::fs::symlink(
+                outside.path().join("secret.txt"),
+                dir.path().join("link.txt"),
+            )
+            .unwrap();
+            let (_, n) = project_zip_bytes(dir.path(), "p").unwrap();
+            assert_eq!(n, 1);
+        }
     }
 }

@@ -127,6 +127,38 @@ fn lint_sarif_and_json_outputs_are_pure_json() {
 }
 
 #[test]
+fn lint_reports_unscanned_files_and_suppressions_on_stderr_only() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("big.js"), vec![b'a'; 2 * 1024 * 1024 + 1]).unwrap();
+    // règle `error` nommée : masquée, mais comptée (l'appel est coupé en deux pour que ce fichier reste propre)
+    std::fs::write(
+        dir.path().join("a.js"),
+        ["ev", "al(x); // alpharust-ignore: no-eval\n"].concat(),
+    )
+    .unwrap();
+    let path = dir.path().to_str().unwrap();
+    let (out, err, code) = text(&run(&[
+        "lint",
+        path,
+        "--profile",
+        "core",
+        "--json",
+        "--report-ignores",
+    ]));
+    assert_eq!(code, 0, "{err}");
+    let json: serde_json::Value = serde_json::from_str(&out).expect("stdout reste du JSON pur");
+    assert!(json.as_array().unwrap().is_empty());
+    assert!(
+        err.contains("NON analysé") && err.contains("big.js"),
+        "{err}"
+    );
+    assert!(
+        err.contains("masquée") && err.contains("core/no-eval"),
+        "{err}"
+    );
+}
+
+#[test]
 fn works_from_any_directory() {
     let dir = tempfile::tempdir().unwrap();
     let (out, _, code) = text(

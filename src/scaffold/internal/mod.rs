@@ -34,17 +34,17 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(req: &Request, plan: &Plan) -> State {
-        State {
-            ctx: build_ctx(req, plan),
+    pub fn new(req: &Request, plan: &Plan) -> Result<State> {
+        Ok(State {
+            ctx: build_ctx(req, plan)?,
             lint: None,
-        }
+        })
     }
 }
 
 /// Variables et drapeaux de la couche de templates.
-pub fn build_ctx(req: &Request, plan: &Plan) -> Ctx {
-    let vars = Vars::new(&req.name).expect("nom validé");
+pub fn build_ctx(req: &Request, plan: &Plan) -> Result<Ctx> {
+    let vars = Vars::new(&req.name)?;
     let mut ctx = Ctx::default();
     ctx.var("name", &vars.name)
         .var("slug", &vars.slug)
@@ -109,7 +109,7 @@ pub fn build_ctx(req: &Request, plan: &Plan) -> Ctx {
             ctx.var("db_url", local)
                 .var("db_url_test", test)
                 .var("db_name", db_name)
-                .var("secret", random_secret())
+                .var("secret", random_secret()?)
                 .var("dialect", o.database.dialect())
                 .var("drizzle_dialect", o.database.drizzle_dialect())
                 .var(
@@ -142,23 +142,17 @@ pub fn build_ctx(req: &Request, plan: &Plan) -> Ctx {
         }
     }
     ctx.flag("smtp", req.effective_smtp().is_some());
-    ctx
+    Ok(ctx)
 }
 
-/// Secret aléatoire (64 caractères hexadécimaux) pour `BETTER_AUTH_SECRET`.
-fn random_secret() -> String {
+/// Secret aléatoire (64 caractères hexadécimaux) pour `BETTER_AUTH_SECRET`. Sans source d'aléa du système,
+/// la génération échoue : jamais de secret dérivé de l'heure, donc devinable.
+fn random_secret() -> Result<String> {
     let mut buf = [0u8; 32];
-    if getrandom::fill(&mut buf).is_err() {
-        // repli improbable : dérive du temps et du processus (jamais de secret constant)
-        let seed = unix_now() as u64 ^ (std::process::id() as u64) << 20;
-        for (i, b) in buf.iter_mut().enumerate() {
-            *b = (seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(i as u64 * 1442695040888963407)
-                >> 24) as u8;
-        }
-    }
-    buf.iter().map(|b| format!("{b:02x}")).collect()
+    getrandom::fill(&mut buf).map_err(|e| {
+        anyhow!("aucune source d'aléa du système pour générer le secret d'authentification : {e}")
+    })?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn current_year() -> i64 {
@@ -201,7 +195,11 @@ pub fn iso_now() -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
 }
 
+/// Nombre maximal de fichiers listés dans le rapport.
+const MAX_LISTED_FILES: usize = 20_000;
+
 /// Fichiers du projet (chemins relatifs triés), sans dossiers de dépendances ni de build.
+/// Une liste trop longue est tronquée **en le disant** (dernière entrée).
 pub fn list_files(target: &Path) -> Vec<String> {
     const SKIP: &[&str] = &[
         "node_modules",
@@ -216,7 +214,9 @@ pub fn list_files(target: &Path) -> Vec<String> {
         ".pytest_cache",
     ];
     let mut out = Vec::new();
+    let mut truncated = false;
     for e in walkdir::WalkDir::new(target)
+        .sort_by_file_name()
         .into_iter()
         .filter_entry(|e| {
             e.depth() == 0
@@ -226,15 +226,19 @@ pub fn list_files(target: &Path) -> Vec<String> {
         .filter_map(std::result::Result::ok)
     {
         if e.file_type().is_file() {
+            if out.len() >= MAX_LISTED_FILES {
+                truncated = true;
+                break;
+            }
             if let Ok(rel) = e.path().strip_prefix(target) {
                 out.push(rel.to_string_lossy().replace('\\', "/"));
             }
         }
-        if out.len() >= 5000 {
-            break;
-        }
     }
     out.sort();
+    if truncated {
+        out.push(format!("… liste tronquée à {MAX_LISTED_FILES} fichiers"));
+    }
     out
 }
 
@@ -1836,7 +1840,7 @@ mod tests {
         let mut req = Request::new(Framework::Astro, "demo");
         req.options = Options::Astro(o);
         let p = plan(&req).expect("plan valide");
-        let ctx = build_ctx(&req, &p);
+        let ctx = build_ctx(&req, &p).expect("contexte de templates");
         let dir = tempfile::tempdir().unwrap();
         for s in &p.steps {
             match &s.action {

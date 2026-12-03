@@ -2,6 +2,7 @@
 name: no-hardcoded-paths
 apply: "*"
 severity: warning
+scope: code
 pattern: "[A-Z]:\\\\|(^|[^A-Za-z0-9_.@-])/(home|Users)/[A-Za-z0-9_.-]+"
 examples:
   bad:

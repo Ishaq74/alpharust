@@ -58,6 +58,13 @@ enum Commands {
             help = "Sévérité minimale qui fait échouer la commande (défaut: error)"
         )]
         fail_on: Option<Severity>,
+        #[arg(long, help = "Analyser aussi les fichiers écartés par les .gitignore")]
+        no_gitignore: bool,
+        #[arg(
+            long,
+            help = "Lister (sur stderr) les violations masquées par `alpharust-ignore`"
+        )]
+        report_ignores: bool,
     },
     /// Lister les règles, les profils ou les checkers
     List {
@@ -730,7 +737,7 @@ fn run_scaffold(req: &Request, dry_run: bool, json: bool, verbose: bool) -> Resu
         }
         return Ok(if ok { 0 } else { 1 });
     }
-    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancel = cancel_on_ctrl_c();
     // le projet n'est "partiel" que si une étape après le contrôle de la destination a démarré
     let touched = std::cell::Cell::new(false);
     let result = if json {
@@ -824,6 +831,25 @@ enum CacheAction {
     Clear,
 }
 
+/// Drapeau d'annulation levé par Ctrl+C. Les commandes lancées par `exec` vivent dans leur propre groupe de processus
+/// (pour pouvoir tuer tout l'arbre) : le terminal ne leur envoie plus le signal, c'est donc à nous de les arrêter.
+/// Un second Ctrl+C force la sortie.
+fn cancel_on_ctrl_c() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            flag.store(true, Ordering::Relaxed);
+            eprintln!("\nInterruption : arrêt des commandes en cours (Ctrl+C encore pour forcer)…");
+            if tokio::signal::ctrl_c().await.is_ok() {
+                std::process::exit(130);
+            }
+        }
+    });
+    cancel
+}
+
 /// Écrit sur stdout ; un tube fermé (`| head`) termine proprement.
 fn emit(text: &str) {
     let mut out = std::io::stdout().lock();
@@ -850,8 +876,10 @@ pub async fn run() -> Result<i32> {
             sarif: as_sarif,
             json,
             fail_on,
+            no_gitignore,
+            report_ignores,
         } => {
-            let report = engine::lint(&path, profile.as_deref())?;
+            let report = engine::lint_with(&path, profile.as_deref(), no_gitignore)?;
             if as_sarif {
                 emit(&format!("{}\n", sarif::to_sarif(&report.violations)));
             } else if json {
@@ -871,6 +899,33 @@ pub async fn run() -> Result<i32> {
                         .map(|p| format!(", profil {p}"))
                         .unwrap_or_default()
                 );
+            }
+            // Angles morts : jamais silencieux (stderr, pour ne pas polluer les sorties JSON et SARIF)
+            if !report.skipped.is_empty() {
+                eprintln!(
+                    "attention : {} fichier(s) NON analysé(s) :",
+                    report.skipped.len()
+                );
+                for s in report.skipped.iter().take(10) {
+                    eprintln!("  {} ({})", s.file, s.reason);
+                }
+                if report.skipped.len() > 10 {
+                    eprintln!("  … et {} autre(s)", report.skipped.len() - 10);
+                }
+            }
+            if !report.suppressed.is_empty() {
+                eprintln!(
+                    "{} violation(s) masquée(s) par `alpharust-ignore` (--report-ignores pour le détail)",
+                    report.suppressed.len()
+                );
+            }
+            if report_ignores {
+                for v in &report.suppressed {
+                    eprintln!(
+                        "  ignorée : {}:{} [{}] {}",
+                        v.file, v.line, v.rule_id, v.message
+                    );
+                }
             }
             Ok(report.exit_code(fail_on.map(Severity::as_str)))
         }
@@ -1098,7 +1153,7 @@ fn run_project_task(
         )
     })?;
     let p = scaffold::projects::resolve(root, project)?;
-    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancel = cancel_on_ctrl_c();
     let result = if json {
         scaffold::projects::run(
             &p,

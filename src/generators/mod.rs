@@ -64,10 +64,20 @@ impl Vars {
 
 /// Un nom de projet est un seul segment de chemin : lettres, chiffres, `-`, `_`, `.`
 /// (jamais de `..`, de séparateur ni de point initial).
+/// Noms de périphériques réservés par Windows : ils ne peuvent pas être des dossiers (même avec une extension).
+const WINDOWS_RESERVED: &[&str] = &[
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
 pub fn validate_name(name: &str) -> Result<()> {
+    let stem = name.split('.').next().unwrap_or("").to_ascii_lowercase();
     let ok = !name.is_empty()
         && name.len() <= 64
         && !name.starts_with(['.', '-'])
+        // Windows retire silencieusement le point final : `site.` et `site` désigneraient le même dossier
+        && !name.ends_with('.')
+        && !WINDOWS_RESERVED.contains(&stem.as_str())
         && !name.contains("..")
         && name
             .chars()
@@ -75,7 +85,7 @@ pub fn validate_name(name: &str) -> Result<()> {
         && name.chars().any(|c| c.is_ascii_alphanumeric());
     if !ok {
         bail!(
-            "nom de projet invalide `{name}` : utiliser des lettres, chiffres, `-`, `_` ou `.` (64 max, sans `..`)"
+            "nom de projet invalide `{name}` : utiliser des lettres, chiffres, `-`, `_` ou `.` (64 max, sans `..`, sans point final, hors noms réservés de Windows comme `con` ou `nul`)"
         );
     }
     Ok(())
@@ -96,9 +106,13 @@ mod unit {
             assert!(validate_name(ok).is_ok(), "{}", ok);
         }
         for bad in [
-            "", "..", "../x", "a/b", "a\\b", ".hidden", "-x", "a b", "é", "---", "a..b",
+            "", "..", "../x", "a/b", "a\\b", ".hidden", "-x", "a b", "é", "---", "a..b", "con",
+            "NUL", "com1.txt", "site.",
         ] {
             assert!(validate_name(bad).is_err(), "{}", bad);
+        }
+        for ok in ["console", "my-con", "communal"] {
+            assert!(validate_name(ok).is_ok(), "{}", ok);
         }
     }
 

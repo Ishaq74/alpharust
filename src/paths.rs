@@ -11,8 +11,10 @@
 
 use std::path::{Path, PathBuf};
 
+/// Un dossier est la racine AlphaRust s'il contient `rules/` **et** `profiles/` : un simple dossier `rules/`
+/// (courant dans d'autres projets) ne suffit pas à y installer `sites/` ni à y charger des règles.
 fn has_rules(dir: &Path) -> bool {
-    dir.join("rules").is_dir()
+    dir.join("rules").is_dir() && dir.join("profiles").is_dir()
 }
 
 /// Racine du dépôt AlphaRust (là où vivent `rules/`, `profiles/` et `sites/`).
@@ -41,18 +43,59 @@ static EMBEDDED_RULES: include_dir::Dir<'_> =
 static EMBEDDED_PROFILES: include_dir::Dir<'_> =
     include_dir::include_dir!("$CARGO_MANIFEST_DIR/profiles");
 
-/// Copie embarquée de `rules/` et `profiles/`, extraite au premier besoin (`<temp>/alpharust-<version>`).
+/// Dossier de cache de l'utilisateur (`%LOCALAPPDATA%`, `$XDG_CACHE_HOME`, `~/.cache`, `~/Library/Caches`).
+fn user_cache_dir() -> Option<PathBuf> {
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    if cfg!(windows) {
+        return var("LOCALAPPDATA");
+    }
+    if let Some(xdg) = var("XDG_CACHE_HOME") {
+        return Some(xdg);
+    }
+    let home = var("HOME")?;
+    Some(if cfg!(target_os = "macos") {
+        home.join("Library").join("Caches")
+    } else {
+        home.join(".cache")
+    })
+}
+
+/// Copie embarquée de `rules/` et `profiles/`, extraite au premier besoin dans le cache de l'utilisateur
+/// (`<cache>/alpharust/rules-<version>`), jamais dans un dossier temporaire partagé et prévisible.
+/// Sans dossier de cache utilisateur, repli sur le dossier temporaire, au nom de l'utilisateur.
 fn embedded_home() -> PathBuf {
-    let home = std::env::temp_dir().join(concat!("alpharust-", env!("CARGO_PKG_VERSION")));
+    let version = env!("CARGO_PKG_VERSION");
+    let (base, name) = match user_cache_dir() {
+        Some(dir) => (dir.join("alpharust"), format!("rules-{version}")),
+        None => {
+            let user = std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .unwrap_or_default();
+            let user: String = user.chars().filter(char::is_ascii_alphanumeric).collect();
+            (std::env::temp_dir(), format!("alpharust-{user}-{version}"))
+        }
+    };
+    let home = base.join(&name);
     let marker = home.join(".complete");
     if !marker.is_file() {
-        let staging = home.with_extension(format!("tmp-{}", std::process::id()));
+        let staging = base.join(format!(".staging-{name}-{}", std::process::id()));
         let ok = std::fs::create_dir_all(staging.join("rules")).is_ok()
             && std::fs::create_dir_all(staging.join("profiles")).is_ok()
             && EMBEDDED_RULES.extract(staging.join("rules")).is_ok()
             && EMBEDDED_PROFILES.extract(staging.join("profiles")).is_ok()
             && std::fs::write(staging.join(".complete"), "").is_ok();
         if ok && std::fs::rename(&staging, &home).is_err() {
+            // dossier existant mais incomplet (extraction interrompue) : on le remplace
+            if !marker.is_file() {
+                let _ = std::fs::remove_dir_all(&home);
+                if std::fs::rename(&staging, &home).is_ok() {
+                    return home;
+                }
+            }
             // un autre processus a gagné la course : sa copie est identique
             let _ = std::fs::remove_dir_all(&staging);
         }
@@ -106,6 +149,25 @@ mod tests {
             count("rules")
         );
         assert!(count("profiles") >= 5);
+    }
+
+    #[test]
+    fn a_lone_rules_directory_is_not_an_alpharust_root() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("rules")).unwrap();
+        assert!(!super::has_rules(dir.path()));
+        std::fs::create_dir(dir.path().join("profiles")).unwrap();
+        assert!(super::has_rules(dir.path()));
+    }
+
+    #[test]
+    fn embedded_copy_lives_in_a_per_user_cache_not_a_shared_temp_name() {
+        let home = super::embedded_home();
+        let shared = std::env::temp_dir().join(concat!("alpharust-", env!("CARGO_PKG_VERSION")));
+        assert_ne!(home, shared);
+        if super::user_cache_dir().is_some() {
+            assert!(home.starts_with(super::user_cache_dir().unwrap()));
+        }
     }
 
     fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {

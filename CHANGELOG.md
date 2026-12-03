@@ -34,6 +34,44 @@ Courrier, bases, design et export : on peut tout choisir sans être bloqué (les
 - Job **Mailpit e2e** : inscription → e-mail de vérification → le lien ouvre le compte, sur Astro, Laravel et Wagtail.
 - La parité nocturne démarre Mailpit et suit le même parcours de compte.
 
+### Audit de décembre 2026 (ADR 0020)
+
+Corrections de l'audit complet, intégrées à cette version (la 0.4.0 n'avait pas encore été publiée : `Cargo.toml` indiquait
+encore 0.3.0, et `tests/release.rs` vérifie désormais que Cargo.toml, ce journal, les README et le tag concordent).
+
+**Sécurité et robustesse**
+- Annulation et délai maximal tuent tout l'arbre de processus (npm → node, composer → php…) : plus de blocage de la
+  lecture de la sortie, ni de job « en cours » indéfiniment sous Windows. La CLI intercepte Ctrl+C pour annuler proprement
+  (les commandes vivent dans leur propre groupe de processus sous Unix).
+- GUI : jeton d'accès aléatoire (URL d'ouverture → cookie `HttpOnly; SameSite=Strict`, ou en-tête `X-AlphaRust-Token`,
+  variable `ALPHARUST_GUI_TOKEN`) ; réservation atomique du job actif ; identifiants de job aléatoires ; journal plafonné.
+- Export ZIP : tout `.env*` sauf les modèles, clés privées, `auth.json`, bases et journaux WAL/SHM, `.git`, messages de
+  contact exclus ; liens symboliques jamais suivis ; plafond de 512 Mo.
+- `BETTER_AUTH_SECRET` : la génération échoue sans source d'aléa du système (plus de repli dérivé de l'heure).
+- SMTP : `notify`, `user` et `from_name` validés (injection de lignes dans `.env`) ; noms de projet : noms réservés de
+  Windows et point final refusés.
+- Racine AlphaRust : `rules/` **et** `profiles/` requis ; règles embarquées extraites dans le cache de l'utilisateur et non
+  dans un dossier temporaire partagé ; écriture du cache de règles atomique.
+
+**Lint**
+- Plus d'angle mort silencieux : fichiers de plus de 2 Mo ou illisibles signalés ; UTF-16 et Latin-1 lus ; `storage`,
+  `dist`, `vendor`, `.cache` et `staticfiles` ignorés seulement à la racine analysée.
+- `alpharust-ignore` sans nom ne masque plus les règles `error` ; `lint --report-ignores` ; fautes de frappe d'`apply`
+  détectées par `check-rules` ; `.gitignore` respecté (`--no-gitignore`, `respect_gitignore`).
+- Nouvelle clé de règle `scope: code` (commentaires ignorés) ; `no-eval` ne signale plus `model.eval()` ni `redis.eval(…)` ;
+  règles d'URLs, de chemins, d'injection et de code dynamique limitées au code.
+- Moteur parallèle (`rayon`), parcours `ignore`, globs `globset` (classes `[a-z]`, alternatives `{js,ts}`).
+- SARIF : chemins relatifs et `uriBaseId`, `partialFingerprints`, description et `helpUri` par règle ; téléversé dans
+  l'onglet Code scanning par la CI. Chaque violation JSON porte une `fingerprint`.
+
+**Chaîne d'approvisionnement et CI**
+- Actions épinglées par SHA, `permissions` minimales, `--locked` partout, outils Python de la CI épinglés et suivis par
+  Dependabot, attestations de provenance des releases (cargo-dist).
+- Dépendances npm de la plateforme Astro, squelette Laravel et pilotes pip bornés à une série majeure (`pins.rs`).
+- Le dépôt s'analyse lui-même en entier (`templates/` et `tests/` compris).
+
+**Documentation** : `SECURITY.md`, `CONTRIBUTING.md`, ADR 0020, README (Rust ≥ 1.89), docs à jour.
+
 ## [0.3.0] - 2026-11-25
 
 Version « qualité prouvée et publiée » : corrige les 19 constats de l'audit de novembre 2026 (C1–C3, I1–I8, M1–M9).

@@ -23,7 +23,9 @@ Une génération demande le nom du projet puis s'exécute **en arrière-plan** :
 ## GUI (`alpharust gui [--port 3000]`)
 
 Après une génération réussie, le bouton **Télécharger le ZIP** appelle `GET /api/jobs/{id}/zip` : archive du projet
-sans `node_modules`, `vendor`, `.venv`, fichiers de bases (`.db`, `.sqlite*`) ni secrets (`.env`, `.env.local`).
+sans `node_modules`, `vendor`, `.venv`, `.git`, `dist`, fichiers de bases (`.db`, `.sqlite*`, journaux `-wal`/`-shm`),
+messages de contact (`.jsonl`) ni secrets (**tout** `.env*` sauf `.env.example`/`.env.sample`/`.env.dist`, clés `.pem`/`.key`/
+`.p12`, `id_rsa*`, `auth.json`). Les liens symboliques ne sont jamais suivis ; au-delà de 512 Mo après filtrage, l'export est refusé.
 Les options de la fiche (base, design `--ui none|css|starwind`, SMTP) sont les mêmes que la CLI et l'assistant.
 
 
@@ -60,6 +62,14 @@ lien d'évitement, régions ARIA, `prefers-reduced-motion`.
 ### Sécurité
 
 * écoute sur `127.0.0.1` ; les `POST` exigent `Origin` **et** `Host` locaux (CSRF, DNS rebinding) → 403 sinon ;
+* **jeton d'accès** : le port est prévisible et n'importe quel processus local pourrait lancer des `npm install`. Au démarrage,
+  un jeton aléatoire (128 bits) figure dans l'adresse affichée (`http://127.0.0.1:3000/?token=…`). La première visite le
+  transforme en cookie `HttpOnly; SameSite=Strict` puis redirige vers `/` ; les scripts peuvent l'envoyer dans l'en-tête
+  `X-AlphaRust-Token`. Sans jeton valide : 401 sur toutes les routes sauf `/healthz`. `ALPHARUST_GUI_TOKEN` impose le jeton
+  (16 caractères minimum). Le jeton n'est honoré dans l'URL que pour `GET /` ;
+* un seul job actif : la réservation du créneau est atomique (deux requêtes simultanées ne lancent jamais deux générations) ;
+  les identifiants de job sont aléatoires et le journal d'un job est plafonné (20 000 événements, les lignes de journal
+  excédentaires sont comptées dans `log_dropped`) ;
 * la destination d'un projet est toujours `sites/<nom>` (le client ne choisit jamais un chemin) ; le lint n'accepte que le
   dossier courant ou `sites/` (chemins canonisés) ;
 * le client n'utilise jamais `innerHTML` (un test le vérifie) : tout texte passe par `textContent` ;

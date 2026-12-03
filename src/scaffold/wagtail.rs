@@ -34,12 +34,12 @@ impl WagtailDb {
             other => Self::ALL.into_iter().find(|d| d.id() == other),
         }
     }
-    /// Paquet pip officiel du pilote (vide pour SQLite, déjà dans la bibliothèque standard).
+    /// Paquet pip officiel du pilote, borné à sa série majeure (vide pour SQLite, déjà dans la bibliothèque standard).
     pub fn pip_package(self) -> Option<&'static str> {
         match self {
             WagtailDb::Sqlite => None,
-            WagtailDb::Postgres => Some("psycopg[binary]"),
-            WagtailDb::Mysql => Some("mysqlclient"),
+            WagtailDb::Postgres => Some("psycopg[binary]>=3.2,<4"),
+            WagtailDb::Mysql => Some("mysqlclient>=2.2,<3"),
         }
     }
     pub fn engine(self) -> &'static str {
@@ -49,6 +49,14 @@ impl WagtailDb {
             WagtailDb::Mysql => "django.db.backends.mysql",
         }
     }
+}
+
+/// Nom d'un paquet pip sans extras ni contrainte de version (`psycopg[binary]>=3.2,<4` → `psycopg`).
+fn pip_name(spec: &str) -> &str {
+    spec.split(['[', '=', '<', '>', '~', '!'])
+        .next()
+        .unwrap_or(spec)
+        .trim()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -199,11 +207,7 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
         super::pins::WAGTAIL_PIP.into(),
     ];
     if let Some(drv) = o.database.pip_package() {
-        if !o
-            .packages
-            .iter()
-            .any(|p| p.starts_with(drv.split('[').next().unwrap_or(drv)))
-        {
+        if !o.packages.iter().any(|p| p.starts_with(pip_name(drv))) {
             pip.push(drv.to_string());
         }
     }
@@ -226,10 +230,7 @@ pub fn steps(req: &Request, o: &WagtailOptions) -> Vec<Step> {
     ));
     let mut req_pkgs = o.packages.clone();
     if let Some(drv) = o.database.pip_package() {
-        if !req_pkgs
-            .iter()
-            .any(|p| p.starts_with(drv.split('[').next().unwrap_or(drv)))
-        {
+        if !req_pkgs.iter().any(|p| p.starts_with(pip_name(drv))) {
             req_pkgs.push(drv.to_string());
         }
     }

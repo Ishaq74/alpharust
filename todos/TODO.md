@@ -80,15 +80,27 @@
 - [x] CI : PostgreSQL et MySQL par framework, job Mailpit e2e
 - [x] README FR+EN, docs, ADR 0019, CHANGELOG 0.4.0, captures (GUI, ZIP, e-mails fr/ar)
 
+## Audit de décembre 2026 (ADR 0020, dans la 0.4.0)
+- [x] Arbre de processus tué à l'annulation et au délai (plus de blocage sous Windows)
+- [x] Lint : fichiers non analysés signalés, UTF-16/Latin-1 lus, dossiers ambigus ignorés à la racine seulement, `alpharust-ignore` nu limité aux règles non `error`, `--report-ignores`, fautes de frappe d'`apply` détectées, `.gitignore` respecté
+- [x] Règles : `scope: code`, `no-eval` sans faux positifs sur `model.eval()` ; moteur parallèle (`rayon`), globs `globset`
+- [x] GUI : jeton d'accès, un seul job actif (atomique), identifiants aléatoires, journal plafonné ; ZIP : liste d'exclusion complète
+- [x] Secret d'authentification sans repli faible, validation SMTP complète, noms réservés de Windows, racine `rules/`+`profiles/`, règles embarquées dans le cache utilisateur
+- [x] SARIF conforme à GitHub code scanning (chemins relatifs, empreintes, descriptions) et téléversé par la CI
+- [x] Actions épinglées par SHA, `--locked`, permissions minimales, attestations cargo-dist, dépendances bornées (`pins.rs`), Dependabot pip
+- [x] Test de cohérence de version, dogfooding de `templates/` et `tests/`, SECURITY.md, CONTRIBUTING.md
+
 ## À faire
+- [ ] Publier la 0.4.0 : fusionner la PR, puis `git tag v0.4.0 && git push origin v0.4.0` (cargo-dist construit la release)
 - [ ] Publication sur crates.io (`cargo publish`) : demande le jeton du propriétaire du crate
 - [ ] Sous-commandes `generate astro|laravel|wagtail` avec leurs options propres ; retrait de `--i18n` (version majeure)
 - [ ] CSP sans `'unsafe-inline'` (nonces) quand l'admin Wagtail le permettra
+- [ ] Découper les gros modules (`scaffold/internal/mod.rs`, `astro.rs`, `cli/mod.rs`, `gui/mod.rs`) : refonte mécanique à part
+- [ ] Épingler les actions de `release.yml` par SHA (fichier généré par `dist generate`, à faire via la configuration de dist)
 
 ## Pistes hors périmètre (idées non engagées, aucune tâche ouverte)
 - Générateur WordPress (wp-cli) — reporté, voir ADR 0012
 - Vérification `docker build` en CI (le Dockerfile généré n'est pas construit aujourd'hui)
-- Export zip d'un projet généré depuis la GUI
 - Générateur Next.js (les règles `frameworks/nextjs` existent déjà)
 - Checkers JS/TS basés sur un vrai parseur (tree-sitter)
 - Mode `--fix` pour les règles à correction triviale

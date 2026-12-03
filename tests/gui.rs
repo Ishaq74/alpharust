@@ -134,6 +134,7 @@ async fn assets_are_embedded_and_never_use_innerhtml() {
         "outerHTML",
         "insertAdjacentHTML",
         "document.write",
+        // alpharust-ignore: no-eval
         "eval(",
     ] {
         assert!(!js.body.contains(banned), "app.js contient `{banned}`");
@@ -589,4 +590,95 @@ async fn every_route_rejects_a_foreign_host_header() {
             .unwrap();
         assert_eq!(call(app(), ok).await.status, StatusCode::OK, "{uri}");
     }
+}
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+fn secured() -> axum::Router {
+    setup();
+    alpharust::gui::router_with_token(3000, Some(TOKEN.to_string()))
+}
+
+fn local(uri: &str) -> axum::http::request::Builder {
+    Request::builder()
+        .uri(uri)
+        .header(header::HOST, "127.0.0.1:3000")
+}
+
+#[tokio::test]
+async fn access_token_is_required_on_every_route_but_healthz() {
+    for uri in [
+        "/",
+        "/api/meta",
+        "/api/jobs",
+        "/api/rules",
+        "/api/lint?path=.",
+    ] {
+        let r = call(secured(), local(uri).body(Body::empty()).unwrap()).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{uri}");
+    }
+    let r = call(secured(), local("/healthz").body(Body::empty()).unwrap()).await;
+    assert_eq!(r.status, StatusCode::OK);
+    // une écriture sans jeton est refusée, même avec la bonne origine
+    let mut req = post_req(
+        "/api/jobs",
+        &json!({"framework": "rust", "name": "x"}),
+        Some("http://127.0.0.1:3000"),
+    );
+    req.headers_mut()
+        .insert(header::HOST, "127.0.0.1:3000".parse().unwrap());
+    assert_eq!(call(secured(), req).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn opening_url_sets_a_strict_cookie_then_redirects() {
+    let bad = call(
+        secured(),
+        local("/?token=wrong").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::UNAUTHORIZED);
+
+    let r = call(
+        secured(),
+        local(&format!("/?token={TOKEN}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(r.headers[header::LOCATION], "/");
+    let cookie = r.headers[header::SET_COOKIE].to_str().unwrap().to_string();
+    assert!(
+        cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"),
+        "{cookie}"
+    );
+
+    // avec le cookie, la page et l'API répondent
+    let pair = cookie.split(';').next().unwrap().to_string();
+    for uri in ["/", "/api/meta"] {
+        let ok = local(uri)
+            .header(header::COOKIE, pair.clone())
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(secured(), ok).await.status, StatusCode::OK, "{uri}");
+    }
+    // l'en-tête dédié convient aux scripts
+    let ok = local("/api/meta")
+        .header("x-alpharust-token", TOKEN)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(call(secured(), ok).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn token_in_url_is_only_honored_on_the_home_page() {
+    let r = call(
+        secured(),
+        local(&format!("/api/meta?token={TOKEN}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }

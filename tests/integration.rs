@@ -179,8 +179,10 @@ fn secrets_profile_detects_real_looking_tokens() {
 #[test]
 fn config_file_excludes_disables_and_overrides() {
     let dir = tempfile::tempdir().unwrap();
+    // alpharust-ignore: no-eval
     std::fs::write(dir.path().join("a.py"), "x = eval(s)\n").unwrap();
     std::fs::create_dir(dir.path().join("third")).unwrap();
+    // alpharust-ignore: no-eval
     std::fs::write(dir.path().join("third/b.py"), "x = eval(s)\n").unwrap();
 
     let base = engine::lint(dir.path(), Some("core")).unwrap();
@@ -240,6 +242,17 @@ fn sarif_is_valid_for_real_findings() {
         let idx = r["ruleIndex"].as_u64().unwrap() as usize;
         assert_eq!(rules[idx]["id"], r["ruleId"]);
         assert!(["error", "warning", "note"].contains(&r["level"].as_str().unwrap()));
+        assert_eq!(
+            r["partialFingerprints"]["alpharustFingerprint/v1"]
+                .as_str()
+                .unwrap()
+                .len(),
+            32
+        );
+        assert_eq!(
+            r["locations"][0]["physicalLocation"]["artifactLocation"]["uriBaseId"],
+            "%SRCROOT%"
+        );
         assert!(
             r["locations"][0]["physicalLocation"]["region"]["startLine"]
                 .as_u64()

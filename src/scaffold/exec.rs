@@ -96,13 +96,19 @@ pub fn strip_ansi(s: &str) -> String {
     out
 }
 
+/// Longueur maximale lue d'un seul tenant : une sortie sans saut de ligne ne fait pas gonfler la mémoire.
+const MAX_LINE_BYTES: u64 = 64 * 1024;
+
 /// Découpe un flux en lignes sur `\n` **et** `\r` (barres de progression) puis nettoie chaque ligne.
 fn read_lines<R: Read>(reader: R, tx: mpsc::Sender<String>) {
     let mut buf = BufReader::new(reader);
     let mut chunk = Vec::new();
     loop {
         chunk.clear();
-        match buf.read_until(b'\n', &mut chunk) {
+        match (&mut buf)
+            .take(MAX_LINE_BYTES)
+            .read_until(b'\n', &mut chunk)
+        {
             Ok(0) | Err(_) => break,
             Ok(_) => {
                 let text = String::from_utf8_lossy(&chunk).into_owned();
@@ -166,7 +172,27 @@ pub fn step_timeout() -> Duration {
     Duration::from_secs(secs.max(1))
 }
 
+/// Tue le processus **et ses descendants** (npm → node, composer → php…). Tuer le seul enfant direct laisse
+/// les petits-enfants tenir les tubes ouverts : la lecture de la sortie ne se terminerait jamais.
 fn kill(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        // Le processus a été lancé dans son propre groupe (`process_group(0)`) : `-pid` vise tout le groupe.
+        // SAFETY: `kill(2)` ne touche à aucune mémoire du processus.
+        // alpharust-ignore: rust-no-unsafe
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -199,6 +225,11 @@ pub fn run(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     for (k, v) in child_env() {
         command.env(k, v);
     }
@@ -253,8 +284,12 @@ pub fn run(
             break child.wait()?;
         }
     };
-    for h in handles {
-        let _ = h.join();
+    // Après une annulation ou un délai dépassé, les lecteurs s'arrêtent d'eux-mêmes à la fermeture des tubes :
+    // les attendre pourrait bloquer si un descendant échappait à l'arrêt.
+    if !(cancelled || timed_out) {
+        for h in handles {
+            let _ = h.join();
+        }
     }
     while let Ok(line) = rx.try_recv() {
         handle_line(line, on_line, &mut tail);
@@ -346,6 +381,48 @@ mod tests {
         )
         .unwrap();
         assert!(out.cancelled && !out.success);
+    }
+
+    /// Un descendant qui garde les tubes ouverts ne doit pas bloquer l'annulation ni le délai maximal.
+    #[test]
+    fn timeout_kills_grandchildren_and_does_not_hang() {
+        #[cfg(unix)]
+        let (program, args) = (
+            "sh",
+            vec!["-c".to_string(), "sleep 30 & sleep 30".to_string()],
+        );
+        #[cfg(windows)]
+        let (program, args) = (
+            "cmd",
+            vec!["/C".to_string(), "ping -n 30 127.0.0.1".to_string()],
+        );
+        let cancel = AtomicBool::new(false);
+        let start = Instant::now();
+        let out = run(
+            program,
+            &args,
+            Path::new("."),
+            &cancel,
+            Duration::from_millis(400),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(out.timed_out && !out.success);
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "l'arrêt a pris {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn overlong_output_without_newline_is_split() {
+        let (tx, rx) = mpsc::channel();
+        let data = vec![b'x'; (MAX_LINE_BYTES as usize) * 2 + 10];
+        read_lines(std::io::Cursor::new(data), tx);
+        let lines: Vec<String> = rx.try_iter().collect();
+        assert!(lines.len() >= 3, "{}", lines.len());
+        assert!(lines.iter().all(|l| l.len() <= MAX_LINE_BYTES as usize));
     }
 
     #[test]
