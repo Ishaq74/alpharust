@@ -22,3 +22,4 @@
 | 0018 | v0.3.0 : corrections de l'audit, parité prouvée en CI, sécurité de production et releases | Accepté |
 | 0019 | v0.4.0 : SMTP universel, bases officielles, design sans blocage et export ZIP | Accepté |
 | 0020 | Audit de décembre 2026 : processus, angles morts du lint, GUI, chaîne d'approvisionnement | Accepté |
+| 0021 | Sites modulaires : modules à cocher, fonctions transverses, organisations | Proposé |

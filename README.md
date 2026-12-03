@@ -154,7 +154,7 @@ alpharust [--no-cache] <commande> [options]
 | `presets [--json]` | Préréglages Astro | `alpharust presets` |
 | `projects [--dir d] [--json]` | Projets générés : briques, dépendances, git, tâches | `alpharust projects --json` |
 | `run <projet> <tâche>` | `install`, `dev`, `build`, `check`, `test`, `lint`, `update` (`--dir`, `--json`, `-v`) | `alpharust run mon-site test` |
-| `doctor [-f framework]` | Outils et versions minimales | `alpharust doctor -f laravel` |
+| `doctor [-f framework] [--install]` | Outils et versions minimales (versions nvm/fnm/Volta/Laragon/pyenv trouvées) ; `--install` installe Node.js | `alpharust doctor -f astro --install` |
 | `readme <nom>` / `docs <nom>` | Affiche un README / une doc de départ | `alpharust readme mon-outil` |
 | `checks [-p profil]` | Checklist Markdown des règles actives | `alpharust checks -p web > CHECKS.md` |
 | `cache status\|clear` | Cache des règles (`.alpharust-cache/`) | `alpharust cache clear` |

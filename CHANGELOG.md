@@ -76,7 +76,10 @@ encore 0.3.0, et `tests/release.rs` vérifie désormais que Cargo.toml, ce journ
   cherche une version suffisante déjà installée par nvm / nvm-windows / Herd / fnm / Volta / asdf (Node), Laragon / XAMPP /
   Herd / Scoop / Homebrew (PHP), pyenv / uv / Homebrew (Python) et la place devant le PATH **des seules commandes de la
   génération** (le PATH du terminal n'est pas modifié). `doctor` l'indique : `Node.js 22.23.4 (via nvm)`.
-  `ALPHARUST_NO_TOOLCHAIN_SCAN=1` coupe cette recherche.
+  `ALPHARUST_NO_TOOLCHAIN_SCAN=1` coupe cette recherche. Node.js manquant peut être installé avec nvm, nvm-windows, fnm ou
+  Volta (`generate --install-tools`, `doctor --install`, case « Installer les outils manquants » de la GUI).
+- Astro sous Windows : `astro add` est lancé avec `node` directement (pnpm réécrit `.bin/astro.cmd` pendant son exécution,
+  ce qui faisait échouer l'étape avec « 'ode' n'est pas reconnu »).
 - Formulaire de génération (GUI) et assistant : libellés en français courant (« CSS pur, sans Tailwind » au lieu de
   « Concordia », « Fonctionnalités du site », « Comptes utilisateurs »…).
 

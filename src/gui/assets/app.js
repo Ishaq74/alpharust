@@ -371,6 +371,7 @@ const GEN_DEFAULT = () => ({
   install: true,
   verify: true,
   git: true,
+  install_tools: true,
   force: false,
   astro: {
     package_manager: 'npm', template: 'alpharust', typescript: 'strict', integrations: [], site: '', typecheck: true,
@@ -427,7 +428,7 @@ function siteMode(o) {
 }
 
 function buildRequest(G) {
-  const base = { name: G.name.trim(), force: G.force, git: G.git, install: G.install, verify: G.verify, framework: G.framework, ...smtpPayload(G) };
+  const base = { name: G.name.trim(), force: G.force, git: G.git, install: G.install, verify: G.verify, install_tools: !!G.install_tools, framework: G.framework, ...smtpPayload(G) };
   if (G.framework === 'astro') {
     const a = G.astro;
     const platform = a.template === 'alpharust';
@@ -483,6 +484,7 @@ function cliFor(G) {
   if (!G.install) add('--no-install');
   if (!G.verify) add('--no-verify');
   if (!G.git) add('--no-git');
+  if (G.install_tools) add('--install-tools');
   if (G.force) add('--force');
   if (G.framework === 'astro') {
     const a = G.astro;
@@ -668,6 +670,7 @@ async function viewGenerate(main, route) {
           checkbox('Installer les dépendances', 'npm/pnpm install, composer install, pip install…', G.install, (v) => change(() => (G.install = v), { rebuild: true }), { key: 'install' }),
           checkbox('Vérifier le résultat', 'check, build, tests, lint AlphaRust', G.verify, (v) => change(() => (G.verify = v)), { key: 'verify', disabled: !G.install }),
           checkbox('Dépôt Git + commit initial', null, G.git, (v) => change(() => (G.git = v)), { key: 'git' }),
+          checkbox('Installer les outils manquants', 'Si Node.js est absent ou trop ancien : installation avec nvm, fnm ou Volta s’ils sont présents', G.install_tools, (v) => change(() => (G.install_tools = v)), { key: 'install_tools' }),
           checkbox('Remplacer si existant', 'Uniquement un projet généré par AlphaRust', G.force, (v) => change(() => (G.force = v)), { key: 'force' }),
         ),
       ),
@@ -1136,6 +1139,9 @@ async function viewJob(main, route) {
     switch (ev.type) {
       case 'preflight':
         addLine(-1, 'l-dim', `Outils : ${ev.tools.map((t) => `${t.label} ${t.version || '✘'}`).join(' · ')}`);
+        break;
+      case 'note':
+        addLine(-1, 'l-dim', ev.message);
         break;
       case 'plan':
         st.steps = ev.steps.map((s) => ({ ...s, state: 'wait', millis: null }));

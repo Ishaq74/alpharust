@@ -130,6 +130,11 @@ enum Commands {
     Doctor {
         #[arg(value_enum, short, long)]
         framework: Option<GeneratorKind>,
+        #[arg(
+            long,
+            help = "Installer un outil manquant ou trop ancien quand c'est possible (Node.js avec nvm, fnm ou Volta)"
+        )]
+        install: bool,
     },
     /// Générer un README
     Readme { name: String },
@@ -206,6 +211,11 @@ struct GenOpts {
     no_verify: bool,
     #[arg(long, help = "Pas de dépôt Git")]
     no_git: bool,
+    #[arg(
+        long,
+        help = "Installer automatiquement un outil manquant ou trop ancien quand c'est possible (Node.js avec nvm, fnm ou Volta)"
+    )]
+    install_tools: bool,
     #[arg(long, help = "Afficher le plan exact (commandes) sans rien exécuter")]
     dry_run: bool,
     #[arg(long, help = "Événements en JSON (une ligne par événement) sur stdout")]
@@ -568,6 +578,7 @@ fn request_from(framework: Framework, name: &str, o: &GenOpts) -> Result<Request
     req.install = !o.no_install;
     req.verify = !o.no_verify;
     req.git = !o.no_git;
+    req.install_tools = o.install_tools;
     req.smtp = smtp_from(o)?;
     req.options = match framework {
         Framework::Astro => {
@@ -797,15 +808,26 @@ fn run_scaffold(req: &Request, dry_run: bool, json: bool, verbose: bool) -> Resu
     }
 }
 
-fn doctor(framework: Option<Framework>) -> i32 {
+fn doctor(framework: Option<Framework>, install: bool) -> i32 {
     let frameworks: Vec<Framework> = framework
         .map(|f| vec![f])
         .unwrap_or_else(|| Framework::ALL.to_vec());
     let printer = progress::Printer::new(false);
+    let cancel = cancel_on_ctrl_c();
     let mut all_ok = true;
     for f in frameworks {
         let req = Request::new(f, "doctor");
-        let tools = scaffold::preflight(&req);
+        let mut tools = scaffold::preflight(&req);
+        if install {
+            for spec in scaffold::toolchain::installable(&tools) {
+                emit(&format!("{} : installation automatique…\n", spec.label));
+                match scaffold::toolchain::install(spec, &cancel, &mut |l| eprintln!("  {l}")) {
+                    Ok(m) => emit(&format!("{m}\n")),
+                    Err(e) => emit(&format!("installation impossible : {e:#}\n")),
+                }
+            }
+            tools = scaffold::preflight(&req);
+        }
         let ready = scaffold::preflight_check(&tools).is_ok();
         all_ok &= ready;
         emit(&format!(
@@ -1017,7 +1039,9 @@ pub async fn run() -> Result<i32> {
             run_project_task(&root, &project, &task, json, verbose)
         }
         Commands::Presets { json } => Ok(presets_command(json)),
-        Commands::Doctor { framework } => Ok(doctor(framework.map(GeneratorKind::framework))),
+        Commands::Doctor { framework, install } => {
+            Ok(doctor(framework.map(GeneratorKind::framework), install))
+        }
         Commands::Readme { name } => {
             crate::generators::validate_name(&name)?;
             emit(&readme::generate(&name));

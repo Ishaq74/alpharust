@@ -276,6 +276,123 @@ pub fn resolve(spec: &ToolSpec) -> Option<Candidate> {
     find(&roots, spec.programs, spec.version_args, min)
 }
 
+/// Outils requis et défaillants que [`install`] sait installer (aujourd'hui : Node.js).
+pub fn installable(tools: &[tools::ToolStatus]) -> Vec<&'static ToolSpec> {
+    tools
+        .iter()
+        .filter(|t| t.required && !t.ok && t.id == "node")
+        .map(|_| &tools::NODE)
+        .collect()
+}
+
+/// Commande qui installe une version de Node avec le gestionnaire présent sur la machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallPlan {
+    pub manager: &'static str,
+    pub program: PathBuf,
+    pub args: Vec<String>,
+}
+
+/// Choisit le gestionnaire (nvm / nvm-windows / Herd, fnm, Volta, ou `nvm.sh` sous Unix) et la commande d'installation.
+/// `which` cherche un exécutable ; `nvm_sh` est le chemin de `nvm.sh` s'il existe (nvm Unix est une fonction du shell).
+pub fn node_install_plan(
+    version: &str,
+    which: &dyn Fn(&str) -> Option<PathBuf>,
+    nvm_sh: Option<PathBuf>,
+) -> Option<InstallPlan> {
+    // jamais autre chose que des chiffres et des points dans une commande lancée
+    if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    if let Some(p) = which("nvm") {
+        return Some(InstallPlan {
+            manager: "nvm",
+            program: p,
+            args: vec!["install".into(), version.into()],
+        });
+    }
+    if let Some(p) = which("fnm") {
+        return Some(InstallPlan {
+            manager: "fnm",
+            program: p,
+            args: vec!["install".into(), version.into()],
+        });
+    }
+    if let Some(p) = which("volta") {
+        return Some(InstallPlan {
+            manager: "Volta",
+            program: p,
+            args: vec!["install".into(), format!("node@{version}")],
+        });
+    }
+    let sh = which("sh")?;
+    let nvm_sh = nvm_sh?;
+    Some(InstallPlan {
+        manager: "nvm",
+        program: sh,
+        args: vec![
+            "-c".into(),
+            ". \"$1\" && nvm install \"$2\"".into(),
+            "sh".into(),
+            nvm_sh.display().to_string(),
+            version.into(),
+        ],
+    })
+}
+
+/// Installe l'outil `spec` (Node.js seulement) avec le gestionnaire de versions présent ; renvoie un message de succès.
+/// Sans gestionnaire, ou pour un autre outil, l'erreur dit quoi faire à la main.
+pub fn install(
+    spec: &ToolSpec,
+    cancel: &std::sync::atomic::AtomicBool,
+    on_line: &mut dyn FnMut(&str),
+) -> anyhow::Result<String> {
+    if spec.id != "node" {
+        anyhow::bail!(
+            "pas d'installation automatique de {} : {}",
+            spec.label,
+            spec.hint
+        );
+    }
+    let version = spec
+        .min
+        .ok_or_else(|| anyhow::anyhow!("version à installer inconnue"))?;
+    let home = home(&|k| std::env::var_os(k));
+    let nvm_sh = std::env::var_os("NVM_DIR")
+        .map(PathBuf::from)
+        .or_else(|| home.map(|h| h.join(".nvm")))
+        .map(|d| d.join("nvm.sh"))
+        .filter(|p| p.is_file());
+    let plan = node_install_plan(version, &|p| tools::which(p), nvm_sh).ok_or_else(|| {
+        anyhow::anyhow!(
+            "aucun gestionnaire de versions de Node (nvm, fnm, Volta) trouvé : {}",
+            spec.hint
+        )
+    })?;
+    on_line(&format!(
+        "$ {} {}",
+        plan.program.display(),
+        plan.args.join(" ")
+    ));
+    let outcome = super::exec::run(
+        &plan.program.to_string_lossy(),
+        &plan.args,
+        &std::env::temp_dir(),
+        cancel,
+        std::time::Duration::from_secs(15 * 60),
+        on_line,
+    )?;
+    if !outcome.success {
+        anyhow::bail!(
+            "`{} install` a échoué (code {:?})\n{}",
+            plan.manager,
+            outcome.code,
+            outcome.tail.join("\n")
+        );
+    }
+    Ok(format!("Node.js {version} installé avec {}", plan.manager))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,6 +419,68 @@ mod tests {
 
     fn node_root(base: &Path) -> Root {
         root("nvm", base.to_path_buf(), "v", &[""])
+    }
+
+    #[test]
+    fn node_install_plan_picks_the_available_manager_and_rejects_odd_versions() {
+        let only = |name: &'static str| {
+            move |p: &str| (p == name).then(|| PathBuf::from(format!("/bin/{name}")))
+        };
+        let p = node_install_plan("22.23.4", &only("nvm"), None).unwrap();
+        assert_eq!(
+            (p.manager, p.args.join(" ")),
+            ("nvm", "install 22.23.4".into())
+        );
+        let p = node_install_plan("22.23.4", &only("fnm"), None).unwrap();
+        assert_eq!(p.manager, "fnm");
+        let p = node_install_plan("22.23.4", &only("volta"), None).unwrap();
+        assert_eq!(p.args, ["install", "node@22.23.4"]);
+        // nvm Unix : fonction du shell, chargée depuis nvm.sh
+        let sh_only = |p: &str| (p == "sh").then(|| PathBuf::from("/bin/sh"));
+        let p =
+            node_install_plan("22.23.4", &sh_only, Some(PathBuf::from("/h/.nvm/nvm.sh"))).unwrap();
+        assert_eq!(p.program, Path::new("/bin/sh"));
+        assert!(p.args[1].contains("nvm install \"$2\""));
+        assert_eq!(p.args.last().map(String::as_str), Some("22.23.4"));
+        // rien à utiliser, ou version suspecte : pas de commande
+        assert!(node_install_plan("22.23.4", &|_| None, None).is_none());
+        assert!(node_install_plan("22; rm -rf /", &only("nvm"), None).is_none());
+        assert!(node_install_plan("", &only("nvm"), None).is_none());
+    }
+
+    #[test]
+    fn only_a_failing_required_node_is_installable() {
+        let mk = |id: &str, required: bool, ok: bool| tools::ToolStatus {
+            id: id.into(),
+            label: id.into(),
+            required,
+            found: true,
+            path: None,
+            version: None,
+            via: None,
+            min: None,
+            ok,
+            hint: String::new(),
+        };
+        assert_eq!(installable(&[mk("node", true, false)]).len(), 1);
+        assert!(installable(&[
+            mk("node", true, true),
+            mk("php", true, false),
+            mk("node", false, false)
+        ])
+        .is_empty());
+    }
+
+    #[test]
+    fn other_tools_have_no_auto_install_and_explain_why() {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let err = install(&tools::PHP, &cancel, &mut |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("pas d'installation automatique") && err.contains("PHP"),
+            "{err}"
+        );
     }
 
     #[test]

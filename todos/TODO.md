@@ -91,6 +91,7 @@
 - [x] Test de cohérence de version, dogfooding de `templates/` et `tests/`, SECURITY.md, CONTRIBUTING.md
 
 ## À faire
+- [ ] **Sites modulaires (ADR 0021, proposé)** : moteur de modules, organisations, blog/services en modules, puis FAQ, équipe, portfolio, agenda, commentaires/avis, cours, boutique — en attente de validation des questions ouvertes
 - [ ] Publier la 0.4.0 : fusionner la PR, puis `git tag v0.4.0 && git push origin v0.4.0` (cargo-dist construit la release)
 - [ ] Publication sur crates.io (`cargo publish`) : demande le jeton du propriétaire du crate
 - [ ] Sous-commandes `generate astro|laravel|wagtail` avec leurs options propres ; retrait de `--i18n` (version majeure)

@@ -223,7 +223,7 @@ async fn plan_previews_official_commands_and_validates() {
     );
     assert!(
         cmds.iter()
-            .any(|c| c.contains("astro add tailwind sitemap --yes")),
+            .any(|c| c.contains("astro") && c.contains(" add tailwind sitemap --yes")),
         "{cmds:?}"
     );
     assert!(

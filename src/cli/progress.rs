@@ -80,6 +80,9 @@ impl Printer {
                 self.out(&format!("{}\n", self.paint("1", "Outils détectés")));
                 self.out(&self.tools(tools));
             }
+            Event::Note { message } => {
+                self.out(&format!("{}\n", self.paint("2", message)));
+            }
             Event::Plan { target, steps } => {
                 self.out(&format!(
                     "\n{} {} ({} étapes)\n",

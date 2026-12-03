@@ -24,12 +24,13 @@ alpharust [--no-cache] <commande>
 | `generate … --dry-run` / `--json` / `-v` | Aperçu des commandes sans rien écrire / événements JSON / journal complet |
 | `generate … --path <dir>` / `--force` | Destination personnalisée / remplace un projet *généré par AlphaRust* (jamais un dossier étranger) |
 | `generate … --no-install --no-verify --no-git` | Sans installation / sans vérification / sans dépôt Git |
+| `generate … --install-tools` | Installe un outil manquant ou trop ancien quand c'est possible (Node.js avec nvm, nvm-windows, fnm ou Volta) ; case cochée par défaut dans la GUI |
 | `generate astro … --preset <id>` | Préréglage de briques plateforme (`presets` les liste) |
 | `presets [--json]` | Préréglages Astro disponibles et options équivalentes |
 | `projects [--dir d] [--json]` | Projets générés : briques, dépendances installées, git, tâches |
 | `run <projet> <tâche>` | `install`, `dev`, `build`, `check`, `test`, `lint`, `update` d'un projet (nom dans `sites/` ou chemin ; `--json`, `-v`) |
 | `init <name>` | Alias de `generate rust <name>` |
-| `doctor [-f framework]` | Outils détectés (node, npm/pnpm/yarn/bun, php, composer, python, cargo, git), versions minimales, conseils |
+| `doctor [-f framework] [--install]` | Outils détectés (node, npm/pnpm/yarn/bun, php, composer, python, cargo, git), versions minimales, conseils. Une version suffisante installée par nvm, fnm, Volta, Laragon, pyenv… est trouvée et indiquée (`via nvm`) ; `--install` installe Node.js manquant avec nvm, fnm ou Volta |
 | `readme <name>` / `docs <name>` | Affiche un README / une documentation de départ |
 | `checks [--profile p]` | Checklist Markdown des règles actives |
 | `cache status\|clear` | Cache des règles parsées (`.alpharust-cache/`) |

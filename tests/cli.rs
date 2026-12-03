@@ -236,11 +236,13 @@ fn generate_dry_run_json_is_machine_readable() {
             .any(|c| c.starts_with("pnpm create astro@5.3.2 demo")),
         "{cmds:?}"
     );
-    assert!(
-        cmds.iter()
-            .any(|c| c == &"pnpm astro add tailwind mdx --yes"),
-        "{cmds:?}"
-    );
+    // sous Windows, astro est lancé avec `node` (le shim .cmd de pnpm est réécrit pendant `astro add`)
+    let add = if cfg!(windows) {
+        "node ./node_modules/astro/bin/astro.mjs add tailwind mdx --yes"
+    } else {
+        "pnpm astro add tailwind mdx --yes"
+    };
+    assert!(cmds.iter().any(|c| c == &add), "{cmds:?}");
     assert!(v["tools"]
         .as_array()
         .unwrap()

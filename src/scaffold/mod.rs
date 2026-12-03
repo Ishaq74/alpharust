@@ -146,6 +146,9 @@ pub struct Request {
     /// Courrier SMTP (préréglage + surcharges). `None` : Mailpit automatique si le site a des comptes ou un contact.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smtp: Option<smtp::SmtpConfig>,
+    /// Installer automatiquement un outil manquant ou trop ancien quand c'est possible (Node avec nvm, fnm ou Volta).
+    #[serde(default)]
+    pub install_tools: bool,
     #[serde(flatten)]
     pub options: Options,
 }
@@ -160,6 +163,7 @@ impl Request {
             install: true,
             verify: true,
             smtp: None,
+            install_tools: false,
             options: Options::default_for(framework),
         }
     }
@@ -538,6 +542,10 @@ pub enum Event {
         index: usize,
         line: String,
     },
+    /// Message global (avant le plan) : installation automatique d'un outil, par exemple.
+    Note {
+        message: String,
+    },
     StepEnd {
         index: usize,
         id: String,
@@ -632,7 +640,30 @@ pub fn execute(req: &Request, sink: &mut dyn FnMut(Event), cancel: &AtomicBool) 
             return Err(e);
         }
     };
-    let tools = preflight(req);
+    let mut tools = preflight(req);
+    // Outil manquant ou trop ancien : on tente de l'installer (Node via nvm, fnm, Volta) puis on revérifie.
+    if req.install_tools {
+        for spec in toolchain::installable(&tools) {
+            sink(Event::Note {
+                message: format!(
+                    "{} manquant ou trop ancien : installation automatique…",
+                    spec.label
+                ),
+            });
+            let result = toolchain::install(spec, cancel, &mut |l| {
+                sink(Event::Note {
+                    message: l.to_string(),
+                });
+            });
+            sink(Event::Note {
+                message: match result {
+                    Ok(m) => m,
+                    Err(e) => format!("installation automatique impossible : {e:#}"),
+                },
+            });
+        }
+        tools = preflight(req);
+    }
     sink(Event::Preflight {
         tools: tools.clone(),
     });

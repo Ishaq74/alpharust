@@ -460,6 +460,9 @@ impl App {
                     ));
                 }
             }
+            ScEvent::Note { message } => {
+                self.output.push(line(message, Level::Info));
+            }
             ScEvent::Plan { target, steps } => {
                 self.output.push(line(
                     format!("{} étapes → {}", steps.len(), target),
