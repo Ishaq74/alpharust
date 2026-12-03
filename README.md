@@ -152,6 +152,8 @@ alpharust [--no-cache] <commande> [options]
 | `generate <astro\|laravel\|wagtail\|rust> <nom>` | Génération (options ci-dessous) | `alpharust generate rust outil --dep clap,anyhow` |
 | `init <nom>` | Alias de `generate rust` | `alpharust init outil` |
 | `presets [--json]` | Préréglages Astro | `alpharust presets` |
+| `starters [--json]` | Starters : fournis, du dépôt (`starters/*.json`) et personnels | `alpharust starters` |
+| `create <starter> <nom>` | Crée un projet depuis un starter (`--force`, `--install-tools`, `--dry-run`, `--json`, `-v`) | `alpharust create laravel-vitrine mon-site` |
 | `projects [--dir d] [--json]` | Projets générés : briques, dépendances, git, tâches | `alpharust projects --json` |
 | `run <projet> <tâche>` | `install`, `dev`, `build`, `check`, `test`, `lint`, `update` (`--dir`, `--json`, `-v`) | `alpharust run mon-site test` |
 | `doctor [-f framework] [--install]` | Outils et versions minimales (versions nvm/fnm/Volta/Laragon/pyenv trouvées) ; `--install` installe Node.js | `alpharust doctor -f astro --install` |

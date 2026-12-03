@@ -41,8 +41,10 @@ lien d'évitement, régions ARIA, `prefers-reduced-motion`.
 | Projets | Une carte par projet de `sites/` : framework, gestionnaire, git, briques, dépendances ; actions **Installer / Construire / Vérifier / Tester / Mettre à jour / Lint** (job en direct) |
 | Historique | Exécutions de la session (génération et tâches) avec statut et durée, journal rejouable |
 | Lint | Dossier + profil ; résultats avec filtres par sévérité, texte et règle, regroupement par fichier, export JSON / SARIF |
-| Règles | Recherche instantanée (`/` focalise), filtres sévérité/catégorie/type, détail d'une règle (description, motif, exemples) |
-| Checkers / Outils | Catalogue des checkers ; détection des outils par framework avec conseils d'installation |
+| Règles | Recherche instantanée (`/` focalise), filtres sévérité/catégorie/type, détail d'une règle ; **Nouvelle règle** : éditeur (regex ou checker + arguments), test en direct sur un extrait, exemples vérifiés à l'enregistrement, dupliquer une règle existante |
+| Checkers | Catalogue des checkers (réutilisables dans vos règles via « checker + arguments ») |
+| Atelier | **Starters** (utiliser, supprimer, ajouter au dépôt), **profils de règles** (créer, supprimer, ajouter au dépôt), **outils** (détection, installation de Node.js) |
+| Générer un projet | « 1. Point de départ » : un starter remplit tout le formulaire (fournis, dépôt, personnels, ou « projet vide ») et « Enregistrer cette configuration comme starter » crée le vôtre |
 
 ### API (JSON)
 
@@ -58,6 +60,13 @@ lien d'évitement, régions ARIA, `prefers-reduced-motion`.
 | `POST /api/theme/check` | Contraste WCAG d'un thème (`primary`, `secondary`, `accent`) |
 | `GET /api/lint?path=&profile=` · `/api/sarif` | Résultats du lint (JSON / SARIF 2.1.0) |
 | `GET /api/rules` · `/api/rule?id=` · `/api/checkers` | Règles et checkers |
+| `GET /api/library` | Starters (fournis, dépôt, personnels), profils avec leur origine, dossiers utilisés |
+| `POST /api/starters` · `DELETE /api/starters/:id` | Enregistre (demande validée, sans nom de projet) / supprime un starter personnel |
+| `POST /api/rules/test` | Essaie une règle brouillon sur un extrait (lignes détectées), rien n'est enregistré |
+| `POST /api/rules` · `DELETE /api/rule?id=user/…` | Enregistre une règle personnelle (exemples `bad`/`good` vérifiés, 422 sinon) / la supprime |
+| `POST /api/profiles` · `DELETE /api/profile?name=` | Crée (motifs vérifiés contre les règles) / supprime un profil personnel |
+| `POST /api/promote` | Déplace un starter, une règle ou un profil personnel dans le dépôt (`{kind, id}`) |
+| `POST /api/tools/install` | Installe Node.js (nvm, fnm, Volta) : job `install`, mêmes événements SSE |
 
 ### Sécurité
 

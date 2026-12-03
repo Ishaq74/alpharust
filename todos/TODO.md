@@ -89,7 +89,7 @@
 - [x] SARIF conforme à GitHub code scanning (chemins relatifs, empreintes, descriptions) et téléversé par la CI
 - [x] Actions épinglées par SHA, `--locked`, permissions minimales, attestations cargo-dist, dépendances bornées (`pins.rs`), Dependabot pip
 - [x] Test de cohérence de version, dogfooding de `templates/` et `tests/`, SECURITY.md, CONTRIBUTING.md
-
+- [x] Atelier (ADR 0022) : starters (fournis / dépôt / personnels, `starters`, `create`), règles et profils personnels éditables dans la GUI avec test en direct, promotion dans le dépôt, installation de Node.js depuis la GUI, formulaire de génération réorganisé
 ## À faire
 - [ ] **Sites modulaires (ADR 0021, proposé)** : moteur de modules, organisations, blog/services en modules, puis FAQ, équipe, portfolio, agenda, commentaires/avis, cours, boutique — en attente de validation des questions ouvertes
 - [ ] Publier la 0.4.0 : fusionner la PR, puis `git tag v0.4.0 && git push origin v0.4.0` (cargo-dist construit la release)

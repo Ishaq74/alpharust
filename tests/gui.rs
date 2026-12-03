@@ -27,6 +27,7 @@ fn setup() {
             copy_dir(&repo.join(dir), &home.path().join(dir));
         }
         std::env::set_var("ALPHARUST_HOME", home.path());
+        std::env::set_var("ALPHARUST_USER_DIR", home.path().join("user"));
         std::env::set_var("ALPHARUST_NO_CACHE", "1");
         HOME.set(home).unwrap();
     });
@@ -681,4 +682,158 @@ async fn token_in_url_is_only_honored_on_the_home_page() {
     )
     .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+fn delete_req(uri: &str, origin: Option<&str>) -> Request<Body> {
+    let mut b = Request::builder().method(Method::DELETE).uri(uri);
+    if let Some(o) = origin {
+        b = b.header(header::ORIGIN, o);
+    }
+    b.body(Body::empty()).unwrap()
+}
+
+#[tokio::test]
+async fn workshop_starters_can_be_saved_listed_and_deleted() {
+    let lib = get("/api/library").await.json();
+    let starters = lib["starters"].as_array().unwrap();
+    assert!(starters.len() >= 12);
+    assert!(starters
+        .iter()
+        .any(|s| s["id"] == "astro-vide" && s["source"] == "fourni" && s["framework"] == "astro"));
+
+    let request = json!({"framework": "rust", "git": true, "verify": true});
+    let body = json!({"id": "gui-mon-crate", "label": "Mon crate", "request": request});
+    let r = post("/api/starters", &body).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.json()["source"], "personnel");
+
+    let lib = get("/api/library").await.json();
+    assert!(lib["starters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["id"] == "gui-mon-crate" && s["source"] == "personnel"));
+
+    // identifiant dangereux, nom vide, options invalides : refusés
+    for bad in [
+        json!({"id": "../x", "label": "x", "request": request}),
+        json!({"id": "ok", "label": " ", "request": request}),
+        json!({"id": "ok", "label": "x", "request": {"framework": "wagtail", "install": false}}),
+    ] {
+        assert_eq!(
+            post("/api/starters", &bad).await.status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    // origine étrangère : refusée
+    let r = call(
+        app(),
+        post_req("/api/starters", &body, Some("http://evil.example")),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+
+    let del = |id: &str, origin| call(app(), delete_req(&format!("/api/starters/{id}"), origin));
+    assert_eq!(
+        del("gui-mon-crate", Some("http://evil.example"))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        del("gui-mon-crate", Some("http://127.0.0.1:3000"))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(del("astro-vide", None).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn workshop_rules_are_tested_saved_listed_and_deleted() {
+    let rule = json!({
+        "name": "gui-no-console",
+        "apply": "javascript",
+        "severity": "warning",
+        "pattern": "console\\.log\\(",
+        "scope": "code",
+        "message": "Pas de console.log",
+        "bad": ["console.log(1)"],
+        "good": ["// console.log(1)"],
+        "file": "a.js",
+    });
+    let r = post(
+        "/api/rules/test",
+        &json!({"rule": rule, "sample": "a\nconsole.log(1)\n", "file": "x.js"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.json()["matches"][0]["line"], 2);
+
+    let mut broken = rule.clone();
+    broken["pattern"] = json!("(");
+    let r = post("/api/rules/test", &json!({"rule": broken, "sample": "x"})).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let r = post("/api/rules", &rule).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.json()["id"], "user/gui-no-console");
+    let list = get("/api/rules").await.json();
+    assert!(list
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x["id"] == "user/gui-no-console" && x["source"] == "personnel"));
+    let detail = get("/api/rule?id=user/gui-no-console").await.json();
+    assert_eq!(detail["scope"], "code");
+
+    let del = |id: &str| call(app(), delete_req(&format!("/api/rule?id={id}"), None));
+    assert_eq!(del("core/no-eval").await.status, StatusCode::NOT_FOUND);
+    assert_eq!(del("user/gui-no-console").await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn workshop_profiles_are_validated_against_rules() {
+    let ok = json!({"name": "gui-secu", "description": "Sécurité", "rules": ["core/*"]});
+    let r = post("/api/profiles", &ok).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let lib = get("/api/library").await.json();
+    assert!(lib["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["name"] == "gui-secu" && p["source"] == "personnel"));
+    let bad = json!({"name": "gui-faux", "rules": ["nexiste/pas"]});
+    assert_eq!(
+        post("/api/profiles", &bad).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let r = call(
+        app(),
+        delete_req("/api/profile?name=gui-secu", Some("http://127.0.0.1:3000")),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn promotion_and_tool_install_require_a_local_origin() {
+    for uri in ["/api/promote", "/api/tools/install"] {
+        let r = call(
+            app(),
+            post_req(
+                uri,
+                &json!({"kind": "rule", "id": "x"}),
+                Some("http://evil.example"),
+            ),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    let r = post(
+        "/api/promote",
+        &json!({"kind": "rule", "id": "n-existe-pas"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
 }

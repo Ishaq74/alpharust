@@ -124,6 +124,25 @@ pub fn sites_dir() -> PathBuf {
     root().join("sites")
 }
 
+/// Dossier personnel de l'utilisateur : ses starters, règles et profils, en plus de ceux du dépôt.
+/// `ALPHARUST_USER_DIR`, sinon `%APPDATA%\alpharust`, `$XDG_CONFIG_HOME/alpharust` ou `~/.config/alpharust`.
+pub fn user_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("ALPHARUST_USER_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    let abs = |k: &str| {
+        std::env::var_os(k)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let base = if cfg!(windows) {
+        abs("APPDATA")
+    } else {
+        abs("XDG_CONFIG_HOME").or_else(|| abs("HOME").map(|h| h.join(".config")))
+    };
+    base.unwrap_or_else(std::env::temp_dir).join("alpharust")
+}
+
 pub fn cache_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("ALPHARUST_CACHE_DIR") {
         return PathBuf::from(dir);

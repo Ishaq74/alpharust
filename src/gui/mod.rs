@@ -13,6 +13,7 @@ mod export;
 mod jobs;
 
 use crate::engine::{self, composer};
+use crate::library::{self, RuleDraft};
 use crate::parser::Rule;
 use crate::profiles::Profile;
 use crate::scaffold::astro::{self, PackageManager, Template, TsLevel};
@@ -21,6 +22,8 @@ use crate::scaffold::platform;
 use crate::scaffold::projects;
 use crate::scaffold::rust as rust_gen;
 use crate::scaffold::theme;
+use crate::scaffold::toolchain;
+use crate::scaffold::tools;
 use crate::scaffold::{self, Framework, Request};
 use axum::{
     extract::{Path as UrlPath, Query, State},
@@ -29,7 +32,7 @@ use axum::{
         sse::{Event as SseEvent, KeepAlive, Sse},
         Html, IntoResponse, Response,
     },
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use futures_util::stream::{self, Stream};
@@ -836,6 +839,7 @@ fn rule_summary(r: &Rule) -> Value {
         "id": r.id,
         "name": r.name,
         "category": r.id.split('/').next().unwrap_or(""),
+        "source": if r.id.starts_with("user/") { library::SOURCE_USER } else { library::SOURCE_REPO },
         "severity": r.severity,
         "apply": r.apply,
         "kind": r.kind(),
@@ -877,6 +881,248 @@ async fn api_checkers() -> Json<Value> {
         .iter()
         .map(|(n, d)| json!({ "name": n, "description": d }))
         .collect::<Vec<_>>()))
+}
+
+// ---------------------------------------------------------------------------
+// API : atelier (starters, règles, profils, outils)
+// ---------------------------------------------------------------------------
+
+/// Les `POST` / `DELETE` de l'atelier : origine locale vérifiée, travail sur le disque hors du runtime async.
+macro_rules! guard_origin {
+    ($st:expr, $headers:expr) => {
+        if !same_origin(&$headers, $st.port) {
+            return error(StatusCode::FORBIDDEN, "origine refusée");
+        }
+    };
+}
+
+fn bad_request(e: impl std::fmt::Display) -> Response {
+    error(StatusCode::UNPROCESSABLE_ENTITY, e)
+}
+
+async fn api_library() -> Response {
+    blocking_json(|| {
+        let user = crate::paths::user_dir();
+        let root = crate::paths::root();
+        let repo_ok = root.join("rules").is_dir() && root.join("profiles").is_dir();
+        json!({
+            "user_dir": user.display().to_string(),
+            "repo_dir": root.display().to_string(),
+            "can_promote": repo_ok,
+            "starters": library::list_starters(&user, &root)
+                .iter()
+                .map(library::Starter::summary)
+                .collect::<Vec<_>>(),
+            "profiles": library::profiles_info(&user, &crate::paths::profiles_dir()),
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct StarterBody {
+    id: String,
+    label: String,
+    #[serde(default)]
+    description: String,
+    request: Value,
+}
+
+async fn api_starter_save(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<StarterBody>,
+) -> Response {
+    guard_origin!(st, headers);
+    blocking_response(move || {
+        match library::save_starter(
+            &crate::paths::user_dir(),
+            &b.id,
+            &b.label,
+            &b.description,
+            &b.request,
+        ) {
+            Ok(s) => (StatusCode::CREATED, Json(s.summary())).into_response(),
+            Err(e) => bad_request(format!("{e:#}")),
+        }
+    })
+    .await
+}
+
+async fn api_starter_delete(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    guard_origin!(st, headers);
+    blocking_response(
+        move || match library::delete_starter(&crate::paths::user_dir(), &id) {
+            Ok(()) => Json(json!({ "ok": true })).into_response(),
+            Err(e) => error(StatusCode::NOT_FOUND, format!("{e:#}")),
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct PromoteBody {
+    kind: String,
+    id: String,
+}
+
+async fn api_promote(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<PromoteBody>,
+) -> Response {
+    guard_origin!(st, headers);
+    blocking_response(move || {
+        match library::promote(
+            &crate::paths::user_dir(),
+            &crate::paths::root(),
+            &b.kind,
+            &b.id,
+        ) {
+            Ok(path) => Json(json!({ "path": path })).into_response(),
+            Err(e) => bad_request(format!("{e:#}")),
+        }
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct RuleTestBody {
+    rule: RuleDraft,
+    #[serde(default)]
+    sample: String,
+    #[serde(default)]
+    file: String,
+}
+
+async fn api_rule_test(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<RuleTestBody>,
+) -> Response {
+    guard_origin!(st, headers);
+    blocking_response(
+        move || match library::test_rule(&b.rule, &b.sample, &b.file) {
+            Ok(hits) => Json(json!({ "matches": hits })).into_response(),
+            Err(e) => bad_request(format!("{e:#}")),
+        },
+    )
+    .await
+}
+
+async fn api_rule_save(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(draft): Json<RuleDraft>,
+) -> Response {
+    guard_origin!(st, headers);
+    blocking_response(
+        move || match library::save_rule(&crate::paths::user_dir(), &draft) {
+            Ok(id) => (StatusCode::CREATED, Json(json!({ "id": id }))).into_response(),
+            Err(e) => bad_request(format!("{e:#}")),
+        },
+    )
+    .await
+}
+
+async fn api_rule_delete(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    guard_origin!(st, headers);
+    let id = q.get("id").cloned().unwrap_or_default();
+    blocking_response(
+        move || match library::delete_rule(&crate::paths::user_dir(), &id) {
+            Ok(()) => Json(json!({ "ok": true })).into_response(),
+            Err(e) => error(StatusCode::NOT_FOUND, format!("{e:#}")),
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct ProfileBody {
+    name: String,
+    #[serde(default)]
+    description: String,
+    rules: Vec<String>,
+}
+
+async fn api_profile_save(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<ProfileBody>,
+) -> Response {
+    guard_origin!(st, headers);
+    blocking_response(move || {
+        match library::save_profile(&crate::paths::user_dir(), &b.name, &b.description, &b.rules) {
+            Ok(()) => (StatusCode::CREATED, Json(json!({ "name": b.name }))).into_response(),
+            Err(e) => bad_request(format!("{e:#}")),
+        }
+    })
+    .await
+}
+
+async fn api_profile_delete(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    guard_origin!(st, headers);
+    let name = q.get("name").cloned().unwrap_or_default();
+    blocking_response(
+        move || match library::delete_profile(&crate::paths::user_dir(), &name) {
+            Ok(()) => Json(json!({ "ok": true })).into_response(),
+            Err(e) => error(StatusCode::NOT_FOUND, format!("{e:#}")),
+        },
+    )
+    .await
+}
+
+/// Installe Node.js (nvm, fnm ou Volta) : un job comme une génération, suivi par le même flux d'événements.
+async fn api_tools_install(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    guard_origin!(st, headers);
+    let job = Job::new(
+        "install".into(),
+        Framework::Astro,
+        "Node.js".into(),
+        String::new(),
+    );
+    if let Err(j) = st.jobs.try_start(job.clone()) {
+        return error(
+            StatusCode::CONFLICT,
+            format!("une tâche est déjà en cours ({} « {} »)", j.kind, j.name),
+        );
+    }
+    let worker = job.clone();
+    std::thread::spawn(move || {
+        let note = |message: String| worker.push(&scaffold::Event::Note { message });
+        let result = toolchain::install(&tools::NODE, &worker.cancel, &mut |l| note(l.to_string()));
+        let status = match result {
+            Ok(m) => {
+                note(m);
+                JobStatus::Succeeded
+            }
+            Err(e) => {
+                worker.push(&scaffold::Event::Failed {
+                    message: format!("{e:#}"),
+                    step: None,
+                });
+                if worker.cancel.load(Ordering::Relaxed) {
+                    JobStatus::Cancelled
+                } else {
+                    JobStatus::Failed
+                }
+            }
+        };
+        worker.finish(status);
+    });
+    (StatusCode::ACCEPTED, Json(job.summary())).into_response()
 }
 
 // ---------------------------------------------------------------------------
@@ -922,9 +1168,17 @@ pub fn router_with_token(port: u16, token: Option<String>) -> Router {
         .route("/api/theme/check", post(api_theme_check))
         .route("/api/lint", get(api_lint))
         .route("/api/sarif", get(api_sarif))
-        .route("/api/rules", get(api_rules))
-        .route("/api/rule", get(api_rule))
+        .route("/api/rule", get(api_rule).delete(api_rule_delete))
+        .route("/api/rules/test", post(api_rule_test))
+        .route("/api/rules", get(api_rules).post(api_rule_save))
         .route("/api/checkers", get(api_checkers))
+        .route("/api/library", get(api_library))
+        .route("/api/starters", post(api_starter_save))
+        .route("/api/starters/{id}", delete(api_starter_delete))
+        .route("/api/promote", post(api_promote))
+        .route("/api/profiles", post(api_profile_save))
+        .route("/api/profile", delete(api_profile_delete))
+        .route("/api/tools/install", post(api_tools_install))
         .route("/healthz", get(|| async { "ok" }))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

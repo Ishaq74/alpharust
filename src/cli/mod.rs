@@ -120,6 +120,31 @@ enum Commands {
         #[arg(long, help = "Sortie JSON")]
         json: bool,
     },
+    /// Lister les starters : projets types fournis, du dépôt (`starters/`) et personnels
+    Starters {
+        #[arg(long, help = "Sortie JSON")]
+        json: bool,
+    },
+    /// Créer un projet depuis un starter (voir `alpharust starters`)
+    Create {
+        /// Identifiant du starter
+        starter: String,
+        /// Nom du projet (créé dans sites/<nom>)
+        name: String,
+        #[arg(long, help = "Remplacer un projet généré par AlphaRust")]
+        force: bool,
+        #[arg(
+            long,
+            help = "Installer Node.js (nvm, fnm, Volta) s'il manque ou est trop ancien"
+        )]
+        install_tools: bool,
+        #[arg(long, help = "Afficher le plan sans rien exécuter")]
+        dry_run: bool,
+        #[arg(long, help = "Événements en JSON (une ligne par événement)")]
+        json: bool,
+        #[arg(short, long, help = "Afficher toutes les lignes de journal")]
+        verbose: bool,
+    },
     /// Initialiser un projet Rust (alias de `generate rust`)
     Init {
         name: String,
@@ -1039,6 +1064,33 @@ pub async fn run() -> Result<i32> {
             run_project_task(&root, &project, &task, json, verbose)
         }
         Commands::Presets { json } => Ok(presets_command(json)),
+        Commands::Starters { json } => Ok(starters_command(json)),
+        Commands::Create {
+            starter,
+            name,
+            force,
+            install_tools,
+            dry_run,
+            json,
+            verbose,
+        } => {
+            let (user, root) = (crate::paths::user_dir(), crate::paths::root());
+            let Some(s) = crate::library::find_starter(&user, &root, &starter) else {
+                let ids: Vec<String> = crate::library::list_starters(&user, &root)
+                    .into_iter()
+                    .map(|s| s.id)
+                    .collect();
+                bail!(
+                    "starter `{starter}` introuvable (disponibles : {})",
+                    ids.join(", ")
+                );
+            };
+            let mut req = s.to_request(&name)?;
+            req.force = force;
+            req.install_tools |= install_tools;
+            req.validate()?;
+            run_scaffold(&req, dry_run, json, verbose)
+        }
         Commands::Doctor { framework, install } => {
             Ok(doctor(framework.map(GeneratorKind::framework), install))
         }
@@ -1208,6 +1260,36 @@ fn run_project_task(
         // l'échec a déjà été affiché (événement `Failed`)
         Err(_) => Ok(1),
     }
+}
+
+fn starters_command(json: bool) -> i32 {
+    let list = crate::library::list_starters(&crate::paths::user_dir(), &crate::paths::root());
+    if json {
+        let v: Vec<_> = list.iter().map(crate::library::Starter::summary).collect();
+        emit(&format!(
+            "{}\n",
+            serde_json::to_string_pretty(&v).unwrap_or_default()
+        ));
+        return 0;
+    }
+    let mut out = String::from("Starters (alpharust create <id> <nom>)\n\n");
+    for s in &list {
+        out.push_str(&format!(
+            "  {:<24} {} [{}]\n",
+            s.id,
+            s.label,
+            s.framework().map_or("?", Framework::id)
+        ));
+        if !s.description.is_empty() {
+            out.push_str(&format!("  {:<24} {}\n", "", s.description));
+        }
+        out.push_str(&format!("  {:<24} origine : {}\n\n", "", s.source));
+    }
+    out.push_str(
+        "Créez les vôtres dans la GUI (Générer un projet › Enregistrer comme starter) ou en déposant un .json dans starters/.\n",
+    );
+    emit(&out);
+    0
 }
 
 fn presets_command(json: bool) -> i32 {

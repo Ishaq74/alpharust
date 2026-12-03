@@ -34,6 +34,19 @@ Courrier, bases, design et export : on peut tout choisir sans être bloqué (les
 - Job **Mailpit e2e** : inscription → e-mail de vérification → le lien ouvre le compte, sur Astro, Laravel et Wagtail.
 - La parité nocturne démarre Mailpit et suit le même parcours de compte.
 
+### Atelier : starters, règles et profils personnels (ADR 0022)
+
+- **Starters** : un projet type complet (framework + toutes les options). Trois couches, la dernière l'emporte : *fournis*
+  (préréglages Astro + projets vides et vitrines Laravel / Wagtail / Rust), *dépôt* (`starters/*.json`), *personnels*
+  (`<dossier personnel>/starters`). Créés depuis le formulaire de génération (« Enregistrer cette configuration comme
+  starter »), listés par `alpharust starters`, utilisés par `alpharust create <starter> <nom>` ou dans la GUI.
+- **Règles personnelles** : éditeur de la GUI (regex, ou checker existant + arguments JSON), test en direct, exemples
+  `bad` / `good` vérifiés avant l'écriture ; chargées avec les règles du dépôt sous l'identifiant `user/<nom>`.
+- **Profils personnels** : sélection de motifs vérifiés contre les règles existantes ; fusionnés avec ceux du dépôt.
+- **Promotion** : « Ajouter au dépôt » déplace l'élément vers `starters/`, `rules/custom/` ou `profiles/` pour le versionner.
+- **Installation automatique de Node.js** depuis l'Atelier (bouton « Installer Node.js »), en plus de `--install-tools`.
+- Le formulaire de génération est réorganisé : 1. Point de départ · 2. Projet · 3. Configuration · 4. Exécution.
+
 ### Audit de décembre 2026 (ADR 0020)
 
 Corrections de l'audit complet, intégrées à cette version (la 0.4.0 n'avait pas encore été publiée : `Cargo.toml` indiquait

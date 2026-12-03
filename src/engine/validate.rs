@@ -98,6 +98,13 @@ fn check_examples(rule: &Rule, report: &mut CheckReport) {
     }
 }
 
+/// Problèmes des exemples `bad` / `good` d'une règle (vide = tous cohérents avec le comportement réel).
+pub fn rule_example_problems(rule: &Rule) -> Vec<String> {
+    let mut report = CheckReport::default();
+    check_examples(rule, &mut report);
+    report.problems
+}
+
 pub fn check_all() -> CheckReport {
     let mut report = CheckReport::default();
     let loaded = match Rule::load_report(false) {

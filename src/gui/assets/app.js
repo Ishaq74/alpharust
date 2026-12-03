@@ -39,6 +39,7 @@ const ICONS = {
   rules: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11',
   checkers: 'M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3M6 6h12v12H6zM10 10h4v4h-4z',
   doctor: 'M3 12h4l2-6 4 12 2-6h5',
+  workshop: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z',
 };
 
 function icon(name) {
@@ -178,7 +179,7 @@ const NAV = [
   ['lint', 'Lint', 'lint'],
   ['rules', 'Règles', 'rules'],
   ['checkers', 'Checkers', 'checkers'],
-  ['doctor', 'Outils', 'doctor'],
+  ['workshop', 'Atelier', 'workshop'],
 ];
 
 function renderNav(active) {
@@ -208,7 +209,8 @@ const VIEWS = {
   lint: ['Lint', 'lint', viewLint],
   rules: ['Règles', 'rules', viewRules],
   checkers: ['Checkers sémantiques', 'checkers', viewCheckers],
-  doctor: ['Outils installés', 'doctor', viewDoctor],
+  workshop: ['Atelier : mes starters, profils et outils', 'workshop', viewWorkshop],
+  doctor: ['Atelier : mes starters, profils et outils', 'workshop', (m, r) => viewWorkshop(m, { ...r, arg: 'tools' })],
 };
 
 let firstRoute = true;
@@ -305,7 +307,7 @@ async function viewDashboard(main) {
       h(
         'section',
         { class: 'card', 'aria-labelledby': 'h-tools' },
-        h('div', { class: 'card-head' }, h('h2', { id: 'h-tools' }, 'Chaînes d’outils'), h('a', { href: '#/doctor', class: 'btn small' }, 'Détails')),
+        h('div', { class: 'card-head' }, h('h2', { id: 'h-tools' }, 'Chaînes d’outils'), h('a', { href: '#/workshop/tools', class: 'btn small' }, 'Détails')),
         h(
           'div',
           { class: 'card-body stack' },
@@ -569,9 +571,64 @@ function checkbox(label, desc, checked, onChange, opts) {
   );
 }
 
+/** Reporte une demande de génération (starter) dans l'état du formulaire. */
+function requestToGen(G, req) {
+  const D = GEN_DEFAULT();
+  const pick = (dst, src, keys) => {
+    for (const k of keys) if (src[k] !== undefined && src[k] !== null) dst[k] = src[k];
+  };
+  const mode = (r) => (!r.ui ? 'off' : r.starwind ? 'starwind' : r.kit === false ? 'none' : 'css');
+  G.framework = req.framework;
+  pick(G, req, ['install', 'verify', 'git']);
+  G.force = false;
+  G.smtp = D.smtp;
+  if (req.framework === 'astro') {
+    const a = D.astro;
+    pick(a, req, ['package_manager', 'template', 'typescript', 'integrations', 'typecheck', 'ui', 'database', 'auth', 'auth_plugins', 'i18n', 'css_variants', 'docker', 'ci']);
+    a.site = req.site || '';
+    a.db_url = req.db_url || '';
+    if (req.langs && req.langs.length) a.langs = req.langs;
+    a.theme_on = !!req.theme;
+    if (req.theme) a.theme = { ...req.theme };
+    G.astro = a;
+  } else if (req.framework === 'laravel') {
+    const l = D.laravel;
+    pick(l, req, ['starter', 'dark', 'pest', 'database', 'frontend', 'auth']);
+    l.ui_mode = mode(req);
+    if (req.langs && req.langs.length) l.langs = req.langs;
+    G.laravel = l;
+  } else if (req.framework === 'wagtail') {
+    const w = D.wagtail;
+    pick(w, req, ['migrate', 'database', 'auth']);
+    w.packages = (req.packages || []).join(' ');
+    w.ui_mode = mode(req);
+    if (req.langs && req.langs.length) w.langs = req.langs;
+    G.wagtail = w;
+  } else if (req.framework === 'rust') {
+    G.rust = { kind: req.kind || 'bin', edition: req.edition || '', deps: req.deps || [] };
+  }
+}
+
+const slug = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+
 async function viewGenerate(main, route) {
   const G = loadGen();
   if (route.query.get('framework')) G.framework = route.query.get('framework');
+  let library = { starters: [] };
+  try {
+    library = await api('/api/library');
+  } catch {
+    /* sans starters : le formulaire reste utilisable */
+  }
+  let activeStarter = null;
+  const useStarter = (s) => {
+    requestToGen(G, s.request);
+    activeStarter = s.id;
+  };
+  if (route.query.get('starter')) {
+    const s = library.starters.find((x) => x.id === route.query.get('starter'));
+    if (s) useStarter(s);
+  }
   const fwSchema = (id) => S.meta.frameworks.find((f) => f.id === id);
   let planSeq = 0;
   let plan = null;
@@ -606,13 +663,52 @@ async function viewGenerate(main, route) {
     schedulePlan();
   };
 
+  function starterSection() {
+    const fwLabel = (id) => (fwSchema(id) || { label: id }).label;
+    const list = library.starters;
+    const saveBox = h('details', {},
+      h('summary', {}, 'Enregistrer cette configuration comme starter'),
+      h('p', { class: 'hint' }, 'Garde tous les choix ci-dessous (sauf le nom du projet) pour les réutiliser en un clic, ici ou en CLI. Enregistré dans votre dossier personnel ; « Atelier » permet de l’ajouter au dépôt.'));
+    const label = h('input', { type: 'text', 'aria-label': 'Nom du starter', placeholder: 'Nom du starter (ex. Vitrine du client)', autocomplete: 'off' });
+    const desc = h('input', { type: 'text', 'aria-label': 'Description du starter', placeholder: 'Description (facultative)', autocomplete: 'off' });
+    saveBox.append(h('div', { class: 'stack' }, label, desc, h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: async (e) => {
+      const id = slug(label.value);
+      if (!id) return toast('Donner un nom au starter', 'err');
+      e.currentTarget.disabled = true;
+      try {
+        const { name: _n, force: _f, ...request } = buildRequest(G);
+        const saved = await api('/api/starters', { method: 'POST', body: { id, label: label.value.trim(), description: desc.value.trim(), request } });
+        const i = library.starters.findIndex((s) => s.id === saved.id);
+        if (i >= 0) library.starters[i] = saved;
+        else library.starters.push(saved);
+        activeStarter = saved.id;
+        toast(`Starter « ${saved.label} » enregistré`, 'ok');
+        renderForm();
+      } catch (err) {
+        toast(err.message, 'err');
+        e.currentTarget.disabled = false;
+      }
+    } }, 'Enregistrer le starter'))));
+    return h('div', { class: 'stack' },
+      h('p', { class: 'hint' }, 'Un starter est un projet type : il remplit tout le formulaire. Partez d’un modèle fourni, d’un des vôtres, ou d’un projet vide, puis ajustez. Les modules (blog, boutique…) arrivent par la suite, sur le framework choisi.'),
+      h('div', { class: 'preset-grid' }, list.map((s) =>
+        h('button', { type: 'button', class: 'preset', 'aria-pressed': s.id === activeStarter ? 'true' : 'false', 'data-k': `starter:${s.id}`, onclick: () => change(() => useStarter(s), { rebuild: true }) },
+          h('strong', {}, s.label),
+          h('span', { class: 'desc' }, s.description),
+          h('span', { class: 'row' }, h('span', { class: 'badge accent' }, fwLabel(s.framework)), h('span', { class: `badge ${s.source === 'personnel' ? 'ok' : 'outline'}` }, s.source))))),
+      saveBox,
+      h('p', { class: 'hint' }, 'Gérer vos starters, règles et profils : ', h('a', { href: '#/workshop/starters' }, 'Atelier'), '.'));
+  }
+
   function renderForm() {
     const fw = fwSchema(G.framework);
     const o = fw.options;
     clear(form);
     const nameInvalid = G.name && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(G.name.trim());
     append(form, [
-      h('div', { class: 'card-head' }, h('h2', {}, '1. Projet')),
+      h('div', { class: 'card-head' }, h('h2', {}, '1. Point de départ')),
+      h('div', { class: 'card-body' }, starterSection()),
+      h('div', { class: 'card-head' }, h('h2', {}, '2. Projet')),
       h(
         'div',
         { class: 'card-body' },
@@ -627,7 +723,7 @@ async function viewGenerate(main, route) {
               h(
                 'label',
                 { class: 'radio' },
-                h('input', { type: 'radio', name: 'framework', value: f.id, checked: f.id === G.framework, 'data-k': `fw:${f.id}`, onchange: () => change(() => (G.framework = f.id), { rebuild: true }) }),
+                h('input', { type: 'radio', name: 'framework', value: f.id, checked: f.id === G.framework, 'data-k': `fw:${f.id}`, onchange: () => change(() => { G.framework = f.id; activeStarter = null; }, { rebuild: true }) }),
                 h('strong', {}, f.label),
                 h('span', { class: 'desc' }, f.tool),
               ),
@@ -658,9 +754,9 @@ async function viewGenerate(main, route) {
           h('p', { class: 'hint', id: 'f-name-hint' }, 'Lettres, chiffres, « - », « _ » et « . ». Le projet sera créé dans ', h('code', {}, `${S.projectsDir || 'sites'}/<nom>`), '.'),
         ),
       ),
-      h('div', { class: 'card-head' }, h('h2', {}, `2. Options ${fw.label}`)),
+      h('div', { class: 'card-head' }, h('h2', {}, `3. Configuration ${fw.label}`)),
       h('div', { class: 'card-body' }, frameworkOptions(G, o, change), G.framework === 'rust' ? null : smtpOptions(G, o, change)),
-      h('div', { class: 'card-head' }, h('h2', {}, '3. Exécution')),
+      h('div', { class: 'card-head' }, h('h2', {}, '4. Exécution')),
       h(
         'div',
         { class: 'card-body' },
@@ -696,14 +792,14 @@ async function viewGenerate(main, route) {
     if (!G.name.trim()) panel.append(h('div', { class: 'callout info' }, h('strong', {}, 'Saisir un nom de projet'), 'L’aperçu affiche les commandes officielles exactes qui seront exécutées.'));
     else if (planError) panel.append(h('div', { class: 'callout err', role: 'alert' }, h('strong', {}, 'Configuration invalide'), planError));
     else if (!plan) panel.append(h('div', { class: 'skeleton' }));
-    else if (tab === 'plan') panel.append(planView(plan));
+    else if (tab === 'plan') panel.append(planView(plan, G.install_tools));
     else if (tab === 'tools') panel.append(toolsView(plan));
     else panel.append(cliView(G));
     if (tab === 'cli' && (!plan || planError || !G.name.trim())) panel.append(cliView(G));
 
-    const can = G.name.trim() && plan && !planError && plan.ready;
+    const can = G.name.trim() && plan && !planError && (plan.ready || G.install_tools);
     const go = h('button', { type: 'button', class: 'btn primary', disabled: !can, onclick: start }, 'Générer le projet');
-    if (plan && !plan.ready && !planError) go.title = 'Installer les outils manquants (onglet Outils)';
+    if (plan && !plan.ready && !planError && !G.install_tools) go.title = 'Installer les outils manquants (Atelier › Outils) ou cocher « Installer les outils manquants »';
     append(preview, [h('div', { class: 'card-head' }, h('h2', {}, 'Aperçu')), tabs, panel, h('div', { class: 'card-body row between' }, h('span', { class: 'muted small' }, plan ? `${plan.steps.length} étapes → ${plan.target}` : ''), go)]);
   }
 
@@ -759,33 +855,8 @@ async function viewGenerate(main, route) {
 
 
 // ---------------------------------------------------------------------------
-// Briques plateforme (Astro) : préréglages, UI, base de données, authentification, i18n, thème
+// Briques plateforme (Astro) : UI, base de données, authentification, i18n, thème
 // ---------------------------------------------------------------------------
-function applyPreset(a, p) {
-  const o = p.options;
-  a.template = 'alpharust';
-  a.ui = o.ui || 'none';
-  a.database = o.database || 'none';
-  a.auth = !!o.auth;
-  a.auth_plugins = [...(o.auth_plugins || [])];
-  a.i18n = [...(o.i18n || [])];
-  if (o.i18n && o.i18n.length && a.ui !== 'none') a.langs = [...o.i18n];
-  a.docker = !!o.docker;
-  a.ci = !!o.ci;
-  a.theme_on = !!o.theme;
-  if (o.theme) a.theme = { ...o.theme };
-  for (const i of o.integrations || []) if (!a.integrations.includes(i)) a.integrations.push(i);
-}
-
-function presetBar(G, o, change) {
-  if (!o.presets || !o.presets.length) return null;
-  return h('fieldset', {}, h('legend', {}, 'Préréglages'),
-    h('div', { class: 'preset-grid' }, o.presets.map((p) =>
-      h('button', { type: 'button', class: 'preset', 'data-k': `preset:${p.id}`, title: p.flags, onclick: () => { G.install = true; change(() => applyPreset(G.astro, p), { rebuild: true }); } },
-        h('strong', {}, p.label), h('span', { class: 'desc' }, p.description)))),
-    h('p', { class: 'hint' }, 'Un préréglage remplit les briques ci-dessous ; vous pouvez ensuite les ajuster. Équivalent CLI : ', h('code', {}, 'alpharust generate astro <nom> --preset <id>'), '.'));
-}
-
 function multiCheck(items, selected, onToggle, keyPrefix, disabled) {
   return h('div', { class: 'options' }, items.map((i) => {
     const id = typeof i === 'string' ? i : i.id;
@@ -935,9 +1006,8 @@ function frameworkOptions(G, o, change) {
     return h(
       'div',
       {},
-      presetBar(G, o, change),
       h('fieldset', {}, h('legend', {}, 'Gestionnaire de paquets'), radioGroup('pm', a.package_manager, o.package_manager, (v) => change(() => (a.package_manager = v)), 'pm')),
-      h('fieldset', {}, h('legend', {}, 'Point de départ'), radioGroup('template', a.template, o.template, (v) => change(() => (a.template = v), { rebuild: true }), 'tpl'),
+      h('fieldset', {}, h('legend', {}, 'Modèle de base du projet Astro'), radioGroup('template', a.template, o.template, (v) => change(() => (a.template = v), { rebuild: true }), 'tpl'),
         h('p', { class: 'hint' }, a.template === 'alpharust' ? 'Le projet officiel Astro, complété par une structure de site prête à l’emploi : mise en page, référencement (SEO), thème clair/sombre, articles de blog et page 404. C’est le seul choix qui permet les options « Fonctionnalités du site » ci-dessous.' : 'Le modèle officiel Astro, inchangé ; AlphaRust ajoute seulement la configuration qualité, la documentation et le thème.')),
       h('fieldset', {}, h('legend', {}, 'TypeScript'), radioGroup('ts', a.typescript, o.typescript, (v) => change(() => (a.typescript = v)), 'ts'),
         h('p', { class: 'hint' }, 'Niveau de rigueur du contrôle des types : ', h('code', {}, a.typescript), ' (strict est un bon choix par défaut ; strictest est le plus exigeant).')),
@@ -1028,10 +1098,15 @@ function frameworkOptions(G, o, change) {
   );
 }
 
-function planView(plan) {
+function planView(plan, autoInstall) {
   const wrap = h('div', {});
   if (plan.exists) wrap.append(h('div', { class: 'callout warn' }, h('strong', {}, 'Le dossier existe déjà'), plan.target, ' — cocher « Remplacer si existant » (autorisé uniquement pour un projet généré par AlphaRust).'));
-  if (!plan.ready) wrap.append(h('div', { class: 'callout err', role: 'alert' }, h('strong', {}, 'Outils manquants'), plan.missing || 'Voir l’onglet Outils.'));
+  if (!plan.ready) {
+    wrap.append(h('div', { class: `callout ${autoInstall ? 'warn' : 'err'}`, role: 'alert' },
+      h('strong', {}, autoInstall ? 'Outils manquants : installation automatique prévue' : 'Outils manquants'),
+      plan.missing || 'Voir l’onglet Outils.',
+      autoInstall ? h('p', { class: 'hint' }, 'Node.js sera installé avec nvm, fnm ou Volta au lancement. Pour un autre outil (PHP, Python, Rust…), il faut l’installer vous-même : la génération s’arrêtera en le disant.') : null));
+  }
   const phases = [];
   for (const s of plan.steps) {
     let p = phases[phases.length - 1];
@@ -1115,6 +1190,14 @@ async function viewJob(main, route) {
 
   const renderResult = () => {
     clear(result);
+    if (summary.kind === 'install') {
+      const ok = st.status === 'succeeded';
+      result.append(h('div', { class: `callout ${ok ? 'ok' : 'err'}`, role: ok ? 'status' : 'alert' },
+        h('strong', {}, ok ? 'Installation terminée' : st.status === 'cancelled' ? 'Installation annulée' : 'Installation impossible'),
+        st.failure ? h('pre', {}, st.failure) : null,
+        h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/workshop/tools' }, 'Retour aux outils'), ok ? h('a', { class: 'btn primary', href: '#/generate' }, 'Générer un projet') : null)));
+      return;
+    }
     const isTask = String(summary.kind || '').startsWith('task:');
     if (st.failure) result.append(h('div', { class: 'callout err', role: 'alert' }, h('strong', {}, isTask ? 'Échec de la tâche' : 'Échec de la génération'), h('pre', {}, st.failure),
       isTask ? h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/projects' }, 'Retour aux projets'))
@@ -1268,7 +1351,7 @@ async function viewHistory(main) {
     clear(main).append(h('div', { class: 'card empty' }, h('p', {}, 'Aucune génération ni tâche lancée pendant cette session.'), h('a', { class: 'btn primary', href: '#/generate' }, 'Générer un projet')));
     return;
   }
-  const kindLabel = (k) => (k === 'generate' ? 'Génération' : `Tâche · ${k.replace('task:', '')}`);
+  const kindLabel = (k) => (k === 'generate' ? 'Génération' : k === 'install' ? 'Installation d’un outil' : `Tâche · ${k.replace('task:', '')}`);
   clear(main).append(
     h('p', { class: 'page-intro' }, 'Les 20 dernières exécutions de cette session (génération et tâches de projet). Ouvrez-en une pour rejouer son journal.'),
     h('div', { class: 'table-wrap' }, h('table', {},
@@ -1404,7 +1487,9 @@ function markdown(src) {
 }
 
 async function viewRules(main, route) {
+  if (route.arg === 'new') return viewRuleEditor(main, route);
   if (route.arg) return viewRule(main, route.arg);
+  $('#topbar-actions').append(h('a', { class: 'btn primary', href: '#/rules/new' }, 'Nouvelle règle'));
   const rules = await api('/api/rules');
   const F = { q: route.query.get('q') || '', sev: new Set(), kind: '', cat: '' };
   const cats = [...new Set(rules.map((r) => r.category))].sort();
@@ -1423,7 +1508,7 @@ async function viewRules(main, route) {
     if (!list.length) return body.append(h('div', { class: 'card empty' }, 'Aucune règle ne correspond.'));
     body.append(h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Règle'), h('th', {}, 'Sévérité'), h('th', {}, 'Type'), h('th', {}, 'Cible'), h('th', {}, 'Message'))),
-      h('tbody', {}, list.slice(0, 400).map((r) => h('tr', {}, h('td', { class: 'nowrap' }, h('a', { class: 'mono', href: `#/rules/${encodeURIComponent(r.id)}` }, r.id)), h('td', {}, sevBadge(r.severity)), h('td', {}, h('span', { class: 'badge outline' }, r.kind)), h('td', { class: 'mono small' }, r.apply), h('td', {}, r.message)))))));
+      h('tbody', {}, list.slice(0, 400).map((r) => h('tr', {}, h('td', { class: 'nowrap' }, h('a', { class: 'mono', href: `#/rules/${encodeURIComponent(r.id)}` }, r.id), r.source === 'personnel' ? [' ', h('span', { class: 'badge ok' }, 'perso')] : null), h('td', {}, sevBadge(r.severity)), h('td', {}, h('span', { class: 'badge outline' }, r.kind)), h('td', { class: 'mono small' }, r.apply), h('td', {}, r.message)))))));
     if (list.length > 400) body.append(h('p', { class: 'muted small' }, `Affichage limité à 400 règles : affiner la recherche.`));
   };
   const onKey = (e) => { if (e.key === '/' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); search.focus(); } };
@@ -1441,6 +1526,30 @@ async function viewRule(main, id) {
   $('#page-title').textContent = 'Règle';
   const r = await api(`/api/rule?id=${encodeURIComponent(id)}`);
   document.title = `${r.id} · AlphaRust`;
+  const mine = r.source === 'personnel';
+  const remove = async () => {
+    if (!confirm(`Supprimer la règle ${r.id} ?`)) return;
+    try {
+      await api(`/api/rule?id=${encodeURIComponent(r.id)}`, { method: 'DELETE' });
+      toast('Règle supprimée', 'ok');
+      location.hash = '#/rules';
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  };
+  const promote = async () => {
+    try {
+      const p = await api('/api/promote', { method: 'POST', body: { kind: 'rule', id: r.id.replace(/^user\//, '') } });
+      toast(`Ajoutée au dépôt : ${p.path}`, 'ok');
+      location.hash = '#/rules';
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  };
+  $('#topbar-actions').append(
+    h('a', { class: 'btn', href: `#/rules/new?from=${encodeURIComponent(r.id)}` }, mine ? 'Modifier' : 'Dupliquer comme règle perso'),
+    mine ? h('button', { type: 'button', class: 'btn', onclick: promote }, 'Ajouter au dépôt') : null,
+    mine ? h('button', { type: 'button', class: 'btn danger', onclick: remove }, 'Supprimer') : null);
   const ex = (title, items, cls) => h('div', {}, h('h3', {}, title), items.length ? items.map((c) => h('pre', { class: cls }, h('code', {}, c))) : h('p', { class: 'muted' }, 'Aucun exemple.'));
   clear(main).append(h('div', { class: 'stack' },
     h('div', {}, h('a', { href: '#/rules' }, '← Toutes les règles')),
@@ -1460,6 +1569,105 @@ async function viewRule(main, id) {
 }
 
 // ---------------------------------------------------------------------------
+// Éditeur de règle personnelle : regex ou checker paramétré, test en direct, exemples vérifiés à l'enregistrement
+// ---------------------------------------------------------------------------
+async function viewRuleEditor(main, route) {
+  $('#page-title').textContent = 'Nouvelle règle';
+  const checkers = await api('/api/checkers');
+  const D = { name: '', apply: '', severity: 'warning', mode: 'pattern', pattern: '', checker: '', args: '', message: '', scope: 'any', description: '', bad: '', good: '', file: '' };
+  const from = route.query.get('from');
+  if (from) {
+    const r = await api(`/api/rule?id=${encodeURIComponent(from)}`);
+    Object.assign(D, {
+      name: r.id.startsWith('user/') ? r.id.slice(5) : '', apply: r.apply, severity: r.severity, mode: r.checker ? 'checker' : 'pattern',
+      pattern: r.pattern || '', checker: r.checker || '', args: r.args && Object.keys(r.args).length ? JSON.stringify(r.args, null, 2) : '',
+      message: r.message || '', scope: r.scope === 'code' ? 'code' : 'any', description: r.description || '',
+      bad: (r.examples.bad || []).join('\n'), good: (r.examples.good || []).join('\n'),
+    });
+  }
+  let sample = '';
+  let sampleFile = '';
+  const out = h('div', { 'aria-live': 'polite' });
+  const lines = (s) => s.split('\n').map((l) => l.trimEnd()).filter(Boolean);
+  const draft = () => {
+    let args = {};
+    if (D.mode === 'checker' && D.args.trim()) {
+      try {
+        args = JSON.parse(D.args);
+      } catch {
+        throw new Error('Les arguments du checker doivent être un objet JSON valide');
+      }
+      if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Les arguments du checker doivent être un objet JSON');
+    }
+    return {
+      name: D.name.trim(), apply: D.apply.trim(), severity: D.severity, scope: D.scope, message: D.message.trim() || null,
+      description: D.description.trim(), pattern: D.mode === 'pattern' ? D.pattern : null, checker: D.mode === 'checker' ? D.checker : null,
+      args, bad: lines(D.bad), good: lines(D.good), file: D.file.trim() || null,
+    };
+  };
+  const field = (id, label, el, hint) => h('div', { class: 'field' }, h('label', { for: id }, label), el, hint ? h('p', { class: 'hint' }, hint) : null);
+  const text = (id, key, ph) => h('input', { id, type: 'text', value: D[key], placeholder: ph || '', autocomplete: 'off', spellcheck: 'false', oninput: (e) => { D[key] = e.target.value; } });
+  const area = (id, key, ph, rows) => h('textarea', { id, rows: rows || 3, placeholder: ph || '', spellcheck: 'false', oninput: (e) => { D[key] = e.target.value; } }, D[key]);
+  const select = (id, key, opts, onchange) => h('select', { id, onchange: (e) => { D[key] = e.target.value; if (onchange) onchange(); } }, opts.map(([v, l]) => h('option', { value: v, selected: D[key] === v }, l)));
+  const modeBox = h('div', {});
+  const drawMode = () => {
+    clear(modeBox);
+    if (D.mode === 'pattern') {
+      modeBox.append(field('e-pattern', 'Motif (expression régulière)', text('e-pattern', 'pattern', 'console\\.log\\('), 'Syntaxe Rust (regex) : cherché ligne par ligne dans les fichiers ciblés.'));
+    } else {
+      const known = checkers.find((c) => c.name === D.checker);
+      modeBox.append(
+        field('e-checker', 'Checker', h('select', { id: 'e-checker', onchange: (e) => { D.checker = e.target.value; drawMode(); } }, h('option', { value: '' }, 'Choisir un checker…'), checkers.map((c) => h('option', { value: c.name, selected: D.checker === c.name }, c.name))), known ? known.description : 'Une analyse prête à l’emploi, paramétrée par les arguments ci-dessous (voir la page « Checkers »).'),
+        field('e-args', 'Arguments (JSON)', area('e-args', 'args', '{\n  "glob": "*.md"\n}', 4), 'Exemple : copier les arguments d’une règle existante via « Dupliquer comme règle perso ».'));
+    }
+  };
+  const test = async () => {
+    clear(out);
+    try {
+      const r = await api('/api/rules/test', { method: 'POST', body: { rule: draft(), sample, file: sampleFile || D.file || 'exemple.txt' } });
+      out.append(r.matches.length
+        ? h('div', { class: 'callout warn' }, h('strong', {}, plural(r.matches.length, 'détection')), r.matches.map((m) => h('div', {}, `ligne ${m.line} : `, m.message)))
+        : h('div', { class: 'callout ok' }, h('strong', {}, 'Aucune détection'), 'La règle ne signale rien dans cet extrait.'));
+    } catch (e) {
+      out.append(h('div', { class: 'callout err', role: 'alert' }, h('strong', {}, 'Règle invalide'), e.message));
+    }
+  };
+  const save = async () => {
+    clear(out);
+    try {
+      const r = await api('/api/rules', { method: 'POST', body: draft() });
+      toast('Règle enregistrée', 'ok');
+      location.hash = `#/rules/${encodeURIComponent(r.id)}`;
+    } catch (e) {
+      out.append(h('div', { class: 'callout err', role: 'alert' }, h('strong', {}, 'Enregistrement refusé'), h('pre', {}, e.message)));
+    }
+  };
+  clear(main).append(h('div', { class: 'stack' },
+    h('div', {}, h('a', { href: '#/rules' }, '← Toutes les règles')),
+    h('p', { class: 'page-intro' }, 'Écrivez votre propre règle : une expression régulière, ou un checker existant avec ses arguments. Les exemples « à éviter » doivent être détectés et les exemples « corrects » ne doivent rien signaler, sinon l’enregistrement est refusé. Fichier créé dans votre dossier personnel.'),
+    h('div', { class: 'split' },
+      h('section', { class: 'card card-pad' },
+        field('e-name', 'Identifiant', text('e-name', 'name', 'pas-de-console-log'), 'Minuscules, chiffres, « - » et « _ ». La règle s’appellera user/<identifiant>.'),
+        field('e-apply', 'Cible', text('e-apply', 'apply', '*.js  ou  javascript'), 'Un motif de fichier (*.js, src/**/*.ts) ou un nom de langage.'),
+        field('e-sev', 'Sévérité', select('e-sev', 'severity', [['error', 'Erreur (bloque)'], ['warning', 'Avertissement'], ['info', 'Info']])),
+        field('e-mode', 'Type', select('e-mode', 'mode', [['pattern', 'Motif (regex)'], ['checker', 'Checker paramétré']], drawMode)),
+        modeBox,
+        field('e-msg', 'Message affiché', text('e-msg', 'message', 'Pas de console.log : utiliser le logger')),
+        field('e-scope', 'Zone analysée', select('e-scope', 'scope', [['any', 'Tout le fichier'], ['code', 'Code seulement (commentaires ignorés)']])),
+        field('e-desc', 'Explication', area('e-desc', 'description', 'Pourquoi cette règle existe, comment corriger.', 3))),
+      h('section', { class: 'card card-pad' },
+        field('e-bad', '❌ Exemples à éviter (un par ligne)', area('e-bad', 'bad', 'console.log(x)', 3)),
+        field('e-good', '✅ Exemples corrects (un par ligne)', area('e-good', 'good', 'logger.info(x)', 3)),
+        field('e-file', 'Nom de fichier des exemples', text('e-file', 'file', 'a.js'), 'Son extension choisit la syntaxe de commentaires pour « Code seulement ».'),
+        h('h3', {}, 'Essayer la règle'),
+        field('e-sample', 'Extrait de code', h('textarea', { id: 'e-sample', rows: 6, spellcheck: 'false', placeholder: 'Collez du code ici', oninput: (e) => { sample = e.target.value; } })),
+        field('e-sfile', 'Nom de fichier de l’extrait', h('input', { id: 'e-sfile', type: 'text', placeholder: 'x.js', autocomplete: 'off', oninput: (e) => { sampleFile = e.target.value; } })),
+        h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: test }, 'Tester'), h('button', { type: 'button', class: 'btn primary', onclick: save }, 'Enregistrer la règle')),
+        out))));
+  drawMode();
+}
+
+// ---------------------------------------------------------------------------
 // Checkers, Doctor
 // ---------------------------------------------------------------------------
 async function viewCheckers(main) {
@@ -1476,19 +1684,113 @@ async function viewCheckers(main) {
   draw('');
 }
 
-async function viewDoctor(main) {
-  const out = h('div', { class: 'grid cols-2' });
-  const load = async () => {
-    clear(out).append(h('div', { class: 'skeleton' }));
-    const d = await api('/api/doctor');
-    clear(out);
-    d.forEach((f) => out.append(h('section', { class: 'card' },
-      h('div', { class: 'card-head' }, h('h2', {}, f.label), h('span', { class: `badge ${f.ready ? 'ok' : 'warning'}` }, f.ready ? 'Prêt' : 'Outils manquants')),
-      h('div', { class: 'card-body' }, f.tools.map(toolRow)))));
+async function doctorCards(out) {
+  clear(out).append(h('div', { class: 'skeleton' }));
+  const d = await api('/api/doctor');
+  clear(out);
+  const nodeMissing = d.some((f) => f.tools.some((t) => t.id === 'node' && t.required && !t.ok));
+  if (nodeMissing) {
+    out.append(h('div', { class: 'callout warn' }, h('strong', {}, 'Node.js manquant ou trop ancien'),
+      'AlphaRust sait l’installer avec nvm, fnm ou Volta (versions déjà présentes sur la machine reconnues, y compris Herd et nvm-windows).',
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn primary', onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        try {
+          const j = await api('/api/tools/install', { method: 'POST' });
+          location.hash = `#/jobs/${j.id}`;
+        } catch (err) {
+          toast(err.message, 'err');
+          e.currentTarget.disabled = false;
+        }
+      } }, 'Installer Node.js'))));
+  }
+  const grid = h('div', { class: 'grid cols-2' });
+  d.forEach((f) => grid.append(h('section', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h2', {}, f.label), h('span', { class: `badge ${f.ready ? 'ok' : 'warning'}` }, f.ready ? 'Prêt' : 'Outils manquants')),
+    h('div', { class: 'card-body' }, f.tools.map(toolRow)))));
+  out.append(grid);
+}
+
+const WORKSHOP_TABS = [['starters', 'Starters'], ['profiles', 'Profils de règles'], ['tools', 'Outils']];
+
+async function viewWorkshop(main, params) {
+  const tab = WORKSHOP_TABS.some(([id]) => id === params.arg) ? params.arg : 'starters';
+  const lib = await api('/api/library');
+  const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Atelier' },
+    WORKSHOP_TABS.map(([id, label]) => h('a', { role: 'tab', href: `#/workshop/${id}`, 'aria-selected': id === tab ? 'true' : 'false', class: 'tab-link' }, label)));
+  const body = h('div', { class: 'stack' });
+  const route_refresh = () => route();
+  const place = (kind, id) => async () => {
+    try {
+      const p = await api('/api/promote', { method: 'POST', body: { kind, id } });
+      toast(`Ajouté au dépôt : ${p.path}`, 'ok');
+      route_refresh();
+    } catch (e) {
+      toast(e.message, 'err');
+    }
   };
-  $('#topbar-actions').append(h('button', { type: 'button', class: 'btn', onclick: () => load().then(() => toast('Outils revérifiés', 'ok')).catch((e) => toast(e.message, 'err')) }, 'Revérifier'));
-  clear(main).append(h('div', { class: 'stack' }, h('p', { class: 'page-intro' }, 'Détection des outils nécessaires aux générateurs : présence, version minimale et commande d’installation conseillée.'), out));
-  await load();
+  const where = h('p', { class: 'hint' }, 'Vos éléments personnels sont dans ', h('code', {}, lib.user_dir), '. « Ajouter au dépôt » les déplace dans ', h('code', {}, lib.repo_dir), ' pour les versionner avec Git', lib.can_promote ? '.' : ' (indisponible : aucun dépôt AlphaRust trouvé ici).');
+
+  if (tab === 'starters') {
+    body.append(
+      h('p', { class: 'page-intro' }, 'Un starter est un projet type complet (framework, base de données, comptes, langues, design…). Créez-en depuis le formulaire « Générer un projet » avec « Enregistrer cette configuration comme starter ». Vous pouvez aussi déposer un fichier .json dans le dossier starters/.'),
+      h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Starter'), h('th', {}, 'Framework'), h('th', {}, 'Origine'), h('th', {}, ''))),
+        h('tbody', {}, lib.starters.map((s) => h('tr', {},
+          h('td', {}, h('strong', {}, s.label), h('div', { class: 'muted small' }, s.description)),
+          h('td', {}, frameworkBadge(s.framework)),
+          h('td', {}, h('span', { class: `badge ${s.source === 'personnel' ? 'ok' : 'outline'}` }, s.source)),
+          h('td', {}, h('div', { class: 'row' },
+            h('a', { class: 'btn small primary', href: `#/generate?starter=${encodeURIComponent(s.id)}` }, 'Utiliser'),
+            s.source === 'personnel' ? [
+              lib.can_promote ? h('button', { type: 'button', class: 'btn small', onclick: place('starter', s.id) }, 'Ajouter au dépôt') : null,
+              h('button', { type: 'button', class: 'btn small danger', onclick: async () => {
+                if (!confirm(`Supprimer le starter « ${s.label} » ?`)) return;
+                try { await api(`/api/starters/${encodeURIComponent(s.id)}`, { method: 'DELETE' }); toast('Starter supprimé', 'ok'); route_refresh(); } catch (e) { toast(e.message, 'err'); }
+              } }, 'Supprimer')] : null))))))),
+      where);
+  } else if (tab === 'profiles') {
+    const f = { name: '', description: '', rules: '' };
+    const err = h('div', { 'aria-live': 'polite' });
+    body.append(
+      h('p', { class: 'page-intro' }, 'Un profil est une sélection de règles à lancer ensemble (par exemple « sécurité » ou « accessibilité »). Chaque ligne est un identifiant de règle ou un motif (core/*, security/no-eval).'),
+      h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Profil'), h('th', {}, 'Règles'), h('th', {}, 'Origine'), h('th', {}, ''))),
+        h('tbody', {}, lib.profiles.map((p) => h('tr', {},
+          h('td', {}, h('code', {}, p.name), h('div', { class: 'muted small' }, p.description)),
+          h('td', {}, p.rules),
+          h('td', {}, h('span', { class: `badge ${p.source === 'personnel' ? 'ok' : 'outline'}` }, p.source)),
+          h('td', {}, h('div', { class: 'row' },
+            h('a', { class: 'btn small', href: `#/lint?profile=${encodeURIComponent(p.name)}` }, 'Lancer le lint'),
+            p.source === 'personnel' ? [
+              lib.can_promote ? h('button', { type: 'button', class: 'btn small', onclick: place('profile', p.name) }, 'Ajouter au dépôt') : null,
+              h('button', { type: 'button', class: 'btn small danger', onclick: async () => {
+                if (!confirm(`Supprimer le profil ${p.name} ?`)) return;
+                try { await api(`/api/profile?name=${encodeURIComponent(p.name)}`, { method: 'DELETE' }); toast('Profil supprimé', 'ok'); route_refresh(); } catch (e) { toast(e.message, 'err'); }
+              } }, 'Supprimer')] : null))))))),
+      h('section', { class: 'card card-pad' }, h('h2', {}, 'Nouveau profil'),
+        h('div', { class: 'field' }, h('label', { for: 'p-name' }, 'Identifiant'), h('input', { id: 'p-name', type: 'text', placeholder: 'securite-client', autocomplete: 'off', oninput: (e) => { f.name = e.target.value; } })),
+        h('div', { class: 'field' }, h('label', { for: 'p-desc' }, 'Description'), h('input', { id: 'p-desc', type: 'text', autocomplete: 'off', oninput: (e) => { f.description = e.target.value; } })),
+        h('div', { class: 'field' }, h('label', { for: 'p-rules' }, 'Règles (une par ligne)'), h('textarea', { id: 'p-rules', rows: 5, spellcheck: 'false', placeholder: 'core/*\nsecurity/no-eval', oninput: (e) => { f.rules = e.target.value; } })),
+        h('button', { type: 'button', class: 'btn primary', onclick: async () => {
+          clear(err);
+          try {
+            await api('/api/profiles', { method: 'POST', body: { name: f.name.trim(), description: f.description, rules: f.rules.split('\n').map((x) => x.trim()).filter(Boolean) } });
+            toast('Profil enregistré', 'ok');
+            route_refresh();
+          } catch (e) {
+            err.append(h('div', { class: 'callout err', role: 'alert' }, h('strong', {}, 'Profil refusé'), e.message));
+          }
+        } }, 'Enregistrer le profil'), err),
+      where);
+  } else {
+    const out = h('div', { class: 'stack' });
+    body.append(h('p', { class: 'page-intro' }, 'Outils nécessaires aux générateurs : présence, version minimale, origine (nvm, Herd, Laragon…) et installation automatique de Node.js quand il manque.'), out);
+    $('#topbar-actions').append(h('button', { type: 'button', class: 'btn', onclick: () => doctorCards(out).then(() => toast('Outils revérifiés', 'ok')).catch((e) => toast(e.message, 'err')) }, 'Revérifier'));
+    clear(main).append(h('div', { class: 'stack' }, tabs, body));
+    await doctorCards(out);
+    return;
+  }
+  clear(main).append(h('div', { class: 'stack' }, tabs, body));
 }
 
 // ---------------------------------------------------------------------------

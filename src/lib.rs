@@ -7,6 +7,7 @@ pub mod engine;
 pub mod generators;
 pub mod glob;
 pub mod gui;
+pub mod library;
 pub mod parser;
 pub mod paths;
 pub mod profiles;

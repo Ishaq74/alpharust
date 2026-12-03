@@ -209,6 +209,44 @@ fn generate_dry_run_prints_the_official_commands_for_each_framework() {
 }
 
 #[test]
+fn starters_are_listed_and_create_uses_them() {
+    let user = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(user.path().join("starters")).unwrap();
+    std::fs::write(
+        user.path().join("starters/mon-crate.json"),
+        r#"{"id":"mon-crate","label":"Mon crate","request":{"framework":"rust","kind":"lib"}}"#,
+    )
+    .unwrap();
+    let with_user = |args: &[&str]| {
+        let o = bin()
+            .env("ALPHARUST_USER_DIR", user.path())
+            .args(args)
+            .output()
+            .unwrap();
+        text(&o)
+    };
+    let (out, _, code) = with_user(&["starters", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let list = v.as_array().unwrap();
+    assert!(list.iter().any(|s| s["id"] == "astro-vide"));
+    assert!(list
+        .iter()
+        .any(|s| s["id"] == "mon-crate" && s["source"] == "personnel"));
+
+    let (out, err, code) = with_user(&["create", "mon-crate", "demo-starter", "--dry-run"]);
+    assert!(code == 0 || code == 1, "{code} {err}");
+    assert!(out.contains("cargo new") && out.contains("--lib"), "{out}");
+
+    let (_, err, code) = with_user(&["create", "inconnu", "demo"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        err.contains("introuvable") && err.contains("mon-crate"),
+        "{err}"
+    );
+}
+
+#[test]
 fn generate_dry_run_json_is_machine_readable() {
     let (out, _, _) = text(&run(&[
         "generate",

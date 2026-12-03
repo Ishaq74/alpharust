@@ -40,6 +40,7 @@ Les regex sont compilées une seule fois par exécution (et non plus par fichier
 | Variable | Effet |
 |----------|-------|
 | `ALPHARUST_HOME` | Racine contenant `rules/`, `profiles/`, `sites/` |
+| `ALPHARUST_USER_DIR` | Dossier personnel : `starters/`, `rules/`, `profiles/` de l'utilisateur (défaut : `%APPDATA%\alpharust` sous Windows, `$XDG_CONFIG_HOME/alpharust` ou `~/.config/alpharust` ailleurs) |
 | `ALPHARUST_CACHE_DIR` | Dossier du cache |
 | `ALPHARUST_NO_CACHE` | Désactive le cache |
 | `ALPHARUST_GUI_TOKEN` | Jeton d'accès de la GUI imposé (16 caractères minimum, lettres, chiffres, `-`, `_`) |
